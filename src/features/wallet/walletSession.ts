@@ -105,15 +105,20 @@ export function createWalletSession(
     eventHandlers.set(event, (payload?: unknown) => onProviderEvent(event, payload))
   }
   const unsubscribe = wallet.subscribe(() => {
-    if (wallet.provider !== provider) {
+    const providerChanged = wallet.provider !== provider
+    if (providerChanged) {
       events.forEach(event => provider?.off?.(event, eventHandlers.get(event)!))
       provider = wallet.provider
       events.forEach(event => provider?.on?.(event, eventHandlers.get(event)!))
       onProviderEvent()
     }
+    const becameAuthorizedSilently = !providerChanged && Boolean(provider) && !explicitlyDisconnected && !current.authorized && wallet.state.authorized
     const { installed, availableProviders, providerId, providerInfo, preferredProviderMissing } = wallet.state
     current = { ...current, installed, availableProviders, providerId, providerInfo, preferredProviderMissing }
     publish()
+    if (becameAuthorizedSilently) {
+      void refresh(true).catch(() => {})
+    }
   })
   const readForSession = async <T>(read: () => Promise<T>) => {
     const started = generation

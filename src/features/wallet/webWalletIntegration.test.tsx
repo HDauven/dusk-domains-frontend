@@ -526,8 +526,10 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
       })
     }
 
-    // Scenario 5: Delayed inpage.js DUSK_PROVIDER_STATE hydration through real createWalletSession
-    // (unlocked returning extension with saved preference stays connected across walletSession's second refresh).
+    // Scenario 5: Delayed inpage.js DUSK_PROVIDER_STATE hydration through real createWalletSession:
+    // (a) unlocked returning extension with saved preference stays connected across walletSession's second refresh,
+    // (b) locked returning extension with saved preference whose isAuthorized flips silently after 120ms transitions
+    //     immediately to 'locked' (Unlock wallet) without waiting for the 10s poll.
     window.localStorage.setItem(DUSK_SELECTED_PROVIDER_STORAGE_KEY, JSON.stringify({ version: 1, rdns: 'network.dusk.wallet' }))
     extAuthorized = false
     extProfiles = [{ account: VALID_ACCOUNT, profileId: 'primary' }]
@@ -549,9 +551,43 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
       expect(latestSession4.walletState.selectedAddress).toBe(VALID_ACCOUNT)
       expect(walletProviderChoices(latestSession4.walletState)).toEqual([])
     } finally {
-      window.removeEventListener(DUSK_REQUEST_PROVIDER_EVENT, announce)
       await act(async () => {
         root5.unmount()
+        await flushTimers()
+      })
+    }
+
+    // (b) Saved preference + locked extension whose DUSK_PROVIDER_STATE flips isAuthorized silently at ~100ms.
+    window.localStorage.setItem(DUSK_SELECTED_PROVIDER_STORAGE_KEY, JSON.stringify({ version: 1, rdns: 'network.dusk.wallet' }))
+    extAuthorized = false
+    extProfiles = []
+    const host6 = document.createElement('div')
+    document.body.appendChild(host6)
+    const root6 = createRoot(host6)
+    try {
+      await act(async () => {
+        root6.render(createElement(Harness4))
+        await flushTimers()
+      })
+      const deadline6a = Date.now() + 4000
+      while (!latestSession4.walletDiscoveryReady && Date.now() < deadline6a) {
+        await act(async () => { await new Promise<void>((r) => setTimeout(r, 30)) })
+      }
+      expect(latestSession4.walletState.providerId).toBe(extUuid)
+      expect(latestSession4.walletState.authorized).toBe(false)
+      // Simulate silent inpage.js DUSK_PROVIDER_STATE flip (no "connect" event).
+      extAuthorized = true
+      const deadline6b = Date.now() + 2000
+      while (!latestSession4.walletState.authorized && Date.now() < deadline6b) {
+        await act(async () => { await new Promise<void>((r) => setTimeout(r, 30)) })
+      }
+      expect(latestSession4.walletState.authorized).toBe(true)
+      expect(walletConnectionStatus(latestSession4.walletState, true, 'dusk:2', '')).toBe('locked')
+      expect(walletProviderChoices(latestSession4.walletState)).toEqual([])
+    } finally {
+      window.removeEventListener(DUSK_REQUEST_PROVIDER_EVENT, announce)
+      await act(async () => {
+        root6.unmount()
         await flushTimers()
       })
     }
@@ -563,6 +599,7 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
 
     let ext1Authorized = false
     let rejectNextExt1 = true
+    let triggerExt1Reject: (() => void) | null = null
     let releaseDisconnect: (() => void) | null = null
     const ext1 = {
       isDusk: true,
@@ -573,6 +610,7 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
         if (method === 'dusk_requestProfiles') {
           if (rejectNextExt1) {
             rejectNextExt1 = false
+            await new Promise<void>((resolve) => { triggerExt1Reject = resolve })
             throw Object.assign(new Error('User rejected the request'), { code: 4001 })
           }
           ext1Authorized = true
@@ -642,11 +680,21 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
       expect(dialog.textContent).toContain('Browser extension · network.dusk.wallet')
       expect(dialog.textContent).toContain('Browser extension · com.piewallet')
 
-      // First click rejects: dialog stays open with error and recovers focus inside the dialog (not document.body).
+      // First click rejects: while busy, simulate browser dropping focus out of the disabled button to body,
+      // then reject and confirm Dialog recovers focus back inside the dialog.
       const duskBtn = [...dialog.querySelectorAll('button')].find((b) => b.textContent?.includes('Dusk Wallet'))!
       duskBtn.focus()
       await act(async () => {
         duskBtn.click()
+        await flushTimers()
+      })
+      expect(triggerExt1Reject).not.toBeNull()
+      expect(latestModel.shellProps.wallet.walletDialog.busy).toBe(true)
+      document.body.tabIndex = -1
+      document.body.focus()
+      expect(dialog.contains(document.activeElement)).toBe(false)
+      await act(async () => {
+        triggerExt1Reject!()
         await flushTimers()
       })
       expect(dialog.textContent).toContain('The wallet request was rejected.')
