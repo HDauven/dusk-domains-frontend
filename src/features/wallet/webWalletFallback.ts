@@ -130,6 +130,7 @@ function createFallbackInfo(): DuskProviderInfo {
     name: DEFAULT_WEB_WALLET_NAME,
     icon: '',
     rdns: DEFAULT_WEB_WALLET_RDNS,
+    transport: 'web',
   })
 }
 

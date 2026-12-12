@@ -161,6 +161,7 @@ describe('createWebWalletFallback', () => {
       connectUrl: 'https://apps.testnet.dusk.network/wallet/connect.html',
     })
     expect(detail).not.toBeNull()
+    expect(detail!.info.transport).toBe('web')
     expect(isWebPopupProvider(detail!.provider)).toBe(true)
     await expect(detail!.provider.request({ method: 'dusk_getPublicBalance' })).rejects.toMatchObject({
       code: 4100,
@@ -392,11 +393,13 @@ describe('walletSession shielded-address enrichment and refresh race cap', () =>
       // 1) Different account EVEN WITH a shieldedAddress
       // 2) Same account with different profileId WITH a shieldedAddress
       // 3) Same account and profileId WITHOUT a shieldedAddress
+      // 4) Same account and profileId with a whitespace-only shieldedAddress
       const origRequest = provider.request
       const invalidCases: Array<Array<{ account: string; profileId: string; shieldedAddress?: string }>> = [
         [{ account: 'B', profileId: 'primary', shieldedAddress: '3vOtherAccount' }],
         [{ account: 'A', profileId: 'secondary', shieldedAddress: '3vOtherProfile' }],
         [{ account: 'A', profileId: 'primary' }],
+        [{ account: 'A', profileId: 'primary', shieldedAddress: '   ' }],
       ]
       for (const nextProfiles of invalidCases) {
         profiles = [{ account: 'A', profileId: 'primary' }]

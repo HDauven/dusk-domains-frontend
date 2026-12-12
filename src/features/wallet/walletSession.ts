@@ -143,9 +143,21 @@ export function createWalletSession(
     activate: () => { if (!destroyed) lifecycle.activate?.() },
     ready: () => wallet.ready(),
     discoverProviders: (options?: { timeoutMs?: number }) => wallet.discoverProviders(options),
-    prepareGesture: (options?: PrepareFromGestureOptions) => (
-      isWebPopupProvider(wallet.provider) ? wallet.provider.prepareFromGesture(options) : false
-    ),
+    async selectProvider(providerId: string) {
+      const nextState = await wallet.selectProvider(providerId)
+      if (!destroyed && wallet.state.providerId === nextState.providerId) {
+        current = nextState
+        publish()
+      }
+      return state()
+    },
+    prepareGesture: (options?: PrepareFromGestureOptions & { providerId?: string | null }) => {
+      const { providerId, ...prepOpts } = options ?? {}
+      if (typeof wallet.prepareProviderGesture === 'function') {
+        return wallet.prepareProviderGesture(providerId, prepOpts)
+      }
+      return isWebPopupProvider(wallet.provider) ? wallet.provider.prepareFromGesture(prepOpts) : false
+    },
     refresh: () => refresh(),
     async connect(options?: ConnectOptions) {
       const attempt = ++connectionAttempt

@@ -210,6 +210,10 @@
 .wallet-dialog { max-width: min(440px, calc(100vw - 32px)); }
 .wallet-dialog p { color: var(--muted); }
 .wallet-dialog [role="alert"] { color: var(--error); }
+.wallet-dialog-choices { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; }
+.wallet-choice { width: 100%; justify-content: space-between; text-align: left; padding: 12px 14px; gap: 12px; }
+.wallet-choice-name { font-weight: 600; color: var(--ink); }
+.wallet-choice-meta { font-size: var(--text-xs); color: var(--muted); }
 .wallet-dialog-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
 
 @media (max-width: 900px) {

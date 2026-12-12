@@ -9,14 +9,17 @@ import {
   type DuskWalletState,
 } from '@dusk/connect'
 import { DEFAULT_WEB_WALLET_RDNS, POPUP_PROTOCOL_ID, POPUP_PROTOCOL_VERSION } from '@dusk/connect/popup'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AppShell } from '../../app/AppShell'
 import { useAppRuntime } from '../../app/useAppRuntime'
 import { useDuskDomainsAppModel } from '../../app/useDuskDomainsAppModel'
 import { useDuskDomainWriter } from '../../app/useDuskDomainWriter'
 import { userFacingTxMessage } from '../../components/status/txStatus'
+import { WalletDialog } from '../../components/wallet/WalletDialog'
 import { POPUP_BLOCKED_CANCELLED_MESSAGE, POPUP_CLOSED_EARLY_MESSAGE } from '../../names/ui/errors'
 import { useDuskWalletSession } from './useDuskWalletSession'
+import { walletConnectionStatus, walletProviderChoices } from './walletStatus'
 
 const VALID_ACCOUNT = '22xN6hPNXDVcYor5kQHJ8iuXZ1d2h3TPy9aKKaEA6LkWdxcA4rgJKy8VQoGCdsTU4i4njGBKadwarwdyqNCRuZm6sX1zFbjkq2CtZTgPV2JwSW6f815dkwA3o3J41PikytS2'
 
@@ -253,17 +256,31 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
     }
   })
 
-  it('ignores stale saved provider UUIDs so a single extension or fallback still auto-selects after upgrade', async () => {
-    window.localStorage.setItem(DUSK_SELECTED_PROVIDER_STORAGE_KEY, 'obsolete-020-uuid')
+  it('supports multi-transport coexistence: chooser for unauthorized extension + web wallet, silent reconnect + post-disconnect chooser for authorized extension, locked unlock, and unmatched saved preference recovery', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }))
 
+    const env = {
+      VITE_DUSK_DOMAINS_CHAIN_ID: 'dusk:2',
+      VITE_DUSK_DOMAINS_NODE_URL: 'https://testnet.nodes.dusk.network',
+      VITE_DUSK_DOMAINS_WEB_WALLET_CONNECT_URL: 'https://apps.testnet.dusk.network/wallet/connect.html',
+    }
+
+    // Scenario 1: 1 unauthorized extension + configured Web Wallet -> WalletDialog shows both choices;
+    // picking Web Wallet prepares its gesture synchronously by providerId before selectProvider and connect.
     const extUuid = '11111111-1111-4111-8111-111111111111'
+    let extAuthorized = false
+    let extProfiles: Array<{ account: string; profileId: string }> = []
     const extProvider = {
       isDusk: true,
-      isAuthorized: false,
+      get isAuthorized() { return extAuthorized },
       request: vi.fn(async ({ method }: { method: string }) => {
         if (method === 'dusk_chainId') return 'dusk:2'
-        if (method === 'dusk_profiles') return []
+        if (method === 'dusk_profiles') return extProfiles
+        if (method === 'dusk_disconnect') {
+          extAuthorized = false
+          extProfiles = []
+          return true
+        }
         return null
       }) as DuskProvider['request'],
       on() {},
@@ -278,19 +295,34 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
       }))
     }
     window.addEventListener(DUSK_REQUEST_PROVIDER_EVENT, announce)
+    try {
 
     let latestRuntime!: ReturnType<typeof useAppRuntime>
-    const env = {
-      VITE_DUSK_DOMAINS_CHAIN_ID: 'dusk:2',
-      VITE_DUSK_DOMAINS_NODE_URL: 'https://testnet.nodes.dusk.network',
-      VITE_DUSK_DOMAINS_WEB_WALLET_CONNECT_URL: 'https://apps.testnet.dusk.network/wallet/connect.html',
-    }
+    let latestSession!: ReturnType<typeof useDuskWalletSession>
     function Harness() {
       const runtime = useAppRuntime(env)
-      useDuskWalletSession(runtime.connectKit, runtime.connectOptions, 'dusk:2', '')
-      useEffect(() => { latestRuntime = runtime })
-      return null
+      const session = useDuskWalletSession(runtime.connectKit, runtime.connectOptions, 'dusk:2', '')
+      useEffect(() => {
+        latestRuntime = runtime
+        latestSession = session
+      })
+      const status = walletConnectionStatus(session.walletState, session.walletDiscoveryReady, 'dusk:2', '')
+      const choices = session.walletDiscoveryReady ? walletProviderChoices(session.walletState) : []
+      return createElement(WalletDialog, {
+        open: runtime.walletOpen,
+        busy: session.walletBusy,
+        error: session.walletError,
+        status,
+        address: session.walletState.selectedAddress ?? '',
+        choices,
+        onClose: runtime.connectKit.close,
+        onConnect: () => void session.handleOpenWalletConnection(),
+        onSelectProvider: (id) => void session.handleSelectWalletProvider(id),
+        onDisconnect: () => void runtime.wallet.disconnect().then(runtime.connectKit.close),
+        onReferrals: () => {},
+      })
     }
+
     const host = document.createElement('div')
     document.body.appendChild(host)
     const root = createRoot(host)
@@ -299,20 +331,64 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
         root.render(createElement(Harness))
         await flushTimers()
       })
+      const deadline1 = Date.now() + 4000
+      while (!latestSession.walletDiscoveryReady && Date.now() < deadline1) {
+        await act(async () => { await new Promise<void>((r) => setTimeout(r, 30)) })
+      }
+      expect(latestSession.walletState.providerId).toBeNull()
+      expect(latestSession.walletState.availableProviders.map((p) => [p.name, p.transport])).toEqual([
+        ['Dusk Wallet', undefined],
+        ['Dusk Web Wallet', 'web'],
+      ])
+
+      const openSpy = vi.spyOn(window, 'open').mockReturnValue(null)
       await act(async () => {
-        await latestRuntime.wallet.ready()
+        await latestSession.handleOpenWalletConnection()
+      })
+      // Opening the chooser must NOT open a popup or prompt the extension.
+      expect(openSpy).not.toHaveBeenCalled()
+      expect(host.textContent).toContain('Choose a wallet')
+      expect(host.textContent).toContain('Dusk Wallet')
+      expect(host.textContent).toContain('Browser extension')
+      expect(host.textContent).toContain('Dusk Web Wallet')
+      expect(host.textContent).toContain('Web wallet')
+
+      // Choosing Web Wallet prepares its gesture synchronously before selectProvider + connect.
+      const order: string[] = []
+      const origPrepare = latestRuntime.wallet.prepareGesture.bind(latestRuntime.wallet)
+      const origSelect = latestRuntime.wallet.selectProvider.bind(latestRuntime.wallet)
+      vi.spyOn(latestRuntime.wallet, 'prepareGesture').mockImplementation((opts) => {
+        order.push(`prepare:${opts?.providerId ?? ''}`)
+        return origPrepare(opts)
+      })
+      vi.spyOn(latestRuntime.wallet, 'selectProvider').mockImplementation(async (id) => {
+        order.push(`select:${id}`)
+        return origSelect(id)
+      })
+      const webChoice = latestSession.walletState.availableProviders.find((p) => p.rdns === DEFAULT_WEB_WALLET_RDNS)!
+      vi.spyOn(latestRuntime.wallet, 'connect').mockImplementation(async () => {
+        order.push('connect')
+        return [{ account: VALID_ACCOUNT, profileId: 'primary' }]
+      })
+      const webBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Dusk Web Wallet'))!
+      await act(async () => {
+        webBtn.click()
         await flushTimers()
       })
-      expect(latestRuntime.wallet.state.providerId).toBe(extUuid)
+      expect(order).toEqual([`prepare:${webChoice.uuid}`, `select:${webChoice.uuid}`, 'connect'])
+      expect(openSpy).toHaveBeenCalledTimes(1)
     } finally {
-      window.removeEventListener(DUSK_REQUEST_PROVIDER_EVENT, announce)
       await act(async () => {
         root.unmount()
         await flushTimers()
       })
     }
 
-    // With no extension announced and a stale saved provider ID, the web wallet fallback still auto-selects.
+    // Scenario 2: 1 authorized returning extension + Web Wallet -> reconnects silently,
+    // and after Disconnect, Connect opens the chooser with both wallets.
+    window.localStorage.clear()
+    extAuthorized = true
+    extProfiles = [{ account: VALID_ACCOUNT, profileId: 'primary' }]
     const host2 = document.createElement('div')
     document.body.appendChild(host2)
     const root2 = createRoot(host2)
@@ -321,17 +397,136 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
         root2.render(createElement(Harness))
         await flushTimers()
       })
+      const deadline2 = Date.now() + 4000
+      while ((!latestSession.walletDiscoveryReady || !latestSession.walletState.authorized) && Date.now() < deadline2) {
+        await act(async () => { await new Promise<void>((r) => setTimeout(r, 30)) })
+      }
+      expect(latestSession.walletState.providerId).toBe(extUuid)
+      expect(latestSession.walletState.selectedAddress).toBe(VALID_ACCOUNT)
+
       await act(async () => {
-        await latestRuntime.wallet.ready()
+        await latestRuntime.wallet.disconnect()
         await flushTimers()
       })
-      expect(latestRuntime.wallet.state.providerInfo?.rdns).toBe('network.dusk.web-wallet')
+      await act(async () => {
+        await latestSession.handleOpenWalletConnection()
+      })
+      expect(host2.textContent).toContain('Choose a wallet')
+      expect(host2.textContent).toContain('Dusk Web Wallet')
     } finally {
       await act(async () => {
         root2.unmount()
         await flushTimers()
       })
     }
+
+    // Scenario 3: 1 locked returning extension + Web Wallet -> status is 'locked', no chooser shown.
+    window.localStorage.clear()
+    extAuthorized = true
+    extProfiles = []
+    const host3 = document.createElement('div')
+    document.body.appendChild(host3)
+    const root3 = createRoot(host3)
+    try {
+      await act(async () => {
+        root3.render(createElement(Harness))
+        await flushTimers()
+      })
+      const deadline3 = Date.now() + 4000
+      while ((!latestSession.walletDiscoveryReady || !latestSession.walletState.authorized) && Date.now() < deadline3) {
+        await act(async () => { await new Promise<void>((r) => setTimeout(r, 30)) })
+      }
+      expect(latestSession.walletState.providerId).toBe(extUuid)
+      expect(walletConnectionStatus(latestSession.walletState, true, 'dusk:2', '')).toBe('locked')
+      expect(walletProviderChoices(latestSession.walletState)).toEqual([])
+    } finally {
+      await act(async () => {
+        root3.unmount()
+        await flushTimers()
+      })
+    }
+    } finally {
+      window.removeEventListener(DUSK_REQUEST_PROVIDER_EVENT, announce)
+    }
+
+    // Scenario 4: Stale saved preference with 0 extensions + Web Wallet -> chooser explains previous wallet
+    // isn't available and lets user pick Dusk Web Wallet to update saved preference.
+    window.localStorage.setItem(DUSK_SELECTED_PROVIDER_STORAGE_KEY, 'obsolete-020-uuid')
+    let latestRuntime4!: ReturnType<typeof useAppRuntime>
+    let latestSession4!: ReturnType<typeof useDuskWalletSession>
+    function Harness4() {
+      const runtime = useAppRuntime(env)
+      const session = useDuskWalletSession(runtime.connectKit, runtime.connectOptions, 'dusk:2', '')
+      useEffect(() => {
+        latestRuntime4 = runtime
+        latestSession4 = session
+      })
+      const status = walletConnectionStatus(session.walletState, session.walletDiscoveryReady, 'dusk:2', '')
+      const choices = session.walletDiscoveryReady ? walletProviderChoices(session.walletState) : []
+      return createElement(WalletDialog, {
+        open: runtime.walletOpen,
+        busy: session.walletBusy,
+        error: session.walletError,
+        status,
+        address: session.walletState.selectedAddress ?? '',
+        choices,
+        onClose: runtime.connectKit.close,
+        onConnect: () => void session.handleOpenWalletConnection(),
+        onSelectProvider: (id) => void session.handleSelectWalletProvider(id),
+        onDisconnect: () => void runtime.wallet.disconnect().then(runtime.connectKit.close),
+        onReferrals: () => {},
+      })
+    }
+    const host4 = document.createElement('div')
+    document.body.appendChild(host4)
+    const root4 = createRoot(host4)
+    try {
+      await act(async () => {
+        root4.render(createElement(Harness4))
+        await flushTimers()
+      })
+      const deadline4 = Date.now() + 4000
+      while (!latestSession4.walletDiscoveryReady && Date.now() < deadline4) {
+        await act(async () => { await new Promise<void>((r) => setTimeout(r, 30)) })
+      }
+      expect(latestSession4.walletState.providerId).toBeNull()
+      await act(async () => {
+        await latestSession4.handleOpenWalletConnection()
+      })
+      expect(host4.textContent).toContain('Your previous wallet isn’t available. Choose a wallet to continue.')
+      expect(host4.textContent).toContain('Dusk Web Wallet')
+      void latestRuntime4
+    } finally {
+      await act(async () => {
+        root4.unmount()
+        await flushTimers()
+      })
+    }
+  })
+
+  it('renders clean transport labels in WalletDialog and disambiguates duplicate transports with rdns', () => {
+    const markup = renderToStaticMarkup(createElement(WalletDialog, {
+      open: true,
+      busy: false,
+      error: '',
+      status: 'disconnected',
+      address: '',
+      choices: [
+        { uuid: 'ext-1', name: 'Dusk Wallet', rdns: 'network.dusk.wallet', icon: '', transport: 'extension' },
+        { uuid: 'ext-2', name: 'Piewallet', rdns: 'com.piewallet', icon: '', transport: 'extension' },
+        { uuid: 'web-1', name: 'Dusk Web Wallet', rdns: DEFAULT_WEB_WALLET_RDNS, icon: '', transport: 'web' },
+        { uuid: 'mob-1', name: 'Dusk Mobile', rdns: 'network.dusk.mobile', icon: '', transport: 'mobile' },
+      ],
+      onClose: () => {},
+      onConnect: () => {},
+      onSelectProvider: () => {},
+      onDisconnect: () => {},
+      onReferrals: () => {},
+    }))
+    expect(markup).toContain('Browser extension · network.dusk.wallet')
+    expect(markup).toContain('Browser extension · com.piewallet')
+    expect(markup).toContain('Web wallet')
+    expect(markup).toContain('Mobile wallet')
   })
 
   it('maps wallet disconnect errors through userFacingErrorMessage in useDuskDomainsAppModel', async () => {

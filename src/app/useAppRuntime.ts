@@ -59,7 +59,7 @@ export function useAppRuntime(env: DuskDomainsRuntimeEnv) {
         cancel,
       })
     })
-    const fallbackProvider = createWebWalletFallback({
+    const webWalletProvider = createWebWalletFallback({
       chainId: runtimeConfig.chainId,
       nodeUrl: runtimeConfig.nodeUrl,
       connectUrl: runtimeConfig.webWallet.connectUrl,
@@ -70,13 +70,10 @@ export function useAppRuntime(env: DuskDomainsRuntimeEnv) {
     return {
       baseWallet: new DuskWallet({
         autoRefresh: false,
-        // Dusk Domains has no multi-provider picker UI; avoid letting a stale saved provider ID
-        // block auto-selecting a single extension or the web wallet fallback after upgrades.
-        rememberLastUsedProvider: false,
-        ...(fallbackProvider ? { fallbackProvider } : {}),
+        ...(webWalletProvider ? { providers: [webWalletProvider] } : {}),
       }),
-      fallbackLifecycle: fallbackProvider
-        ? { activate: fallbackProvider.activate, destroy: fallbackProvider.destroy }
+      fallbackLifecycle: webWalletProvider
+        ? { activate: webWalletProvider.activate, destroy: webWalletProvider.destroy }
         : undefined,
     }
   }, [runtimeConfig.chainId, runtimeConfig.nodeUrl, runtimeConfig.webWallet.allowLocalHttp, runtimeConfig.webWallet.connectUrl])

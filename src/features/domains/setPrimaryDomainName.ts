@@ -233,7 +233,10 @@ export async function switchPrimaryDomainName(props: UsePrimaryDomainActionsProp
           setPrimaryTxState(null)
           return stop(cleared.message)
         }
-        return stop(cleared.status === 'rejected' ? `Nothing changed: ${current} is still your primary name.`
+        const clearRejected = isPopupUserMessage(cleared.message)
+          ? `Nothing changed: ${current} is still your primary name. ${cleared.message!.trim()}`
+          : `Nothing changed: ${current} is still your primary name.`
+        return stop(cleared.status === 'rejected' ? clearRejected
           : `${current} is still your primary name, so ${target} wasn’t set. ${refusalReason(cleared, 'clear_primary_name')}`.trim())
       }
       // The chain cleared it; the second approval doesn't wait for the indexer to say so.

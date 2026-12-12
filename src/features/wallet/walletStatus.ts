@@ -1,4 +1,4 @@
-import type { DuskWalletState } from '../../names/internal'
+import type { DuskProviderInfo, DuskWalletState } from '../../names/internal'
 
 export type WalletConnectionStatus = 'detecting' | 'missing' | 'disconnected' | 'locked' | 'wrong-network' | 'connected'
 
@@ -78,6 +78,15 @@ export function walletCanSign(state: DuskWalletState, selectedAddress: string) {
 
 export function walletProviderDetected(state: DuskWalletState) {
   return Boolean(state.installed || state.providerInfo || state.availableProviders.length > 0)
+}
+
+export function walletProviderChoices(state: DuskWalletState): DuskProviderInfo[] {
+  if (state.authorized) return []
+  const providers = Array.isArray(state.availableProviders) ? state.availableProviders : []
+  if (providers.length > 1 || (!state.providerId && providers.length > 0)) {
+    return providers
+  }
+  return []
 }
 
 function walletChainMatchesExpected(walletChainId: string | null | undefined, expectedChainId: string) {

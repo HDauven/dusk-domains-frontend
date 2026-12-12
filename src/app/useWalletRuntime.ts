@@ -7,7 +7,7 @@ import { useDuskDomainWriter } from './useDuskDomainWriter'
 import { useLiveWritePreflight } from './useLiveWritePreflight'
 import { useDuskWalletSession } from '../features/wallet/useDuskWalletSession'
 import { useSelectedAuthority } from '../features/wallet/useSelectedAuthority'
-import { deriveWalletSessionModel } from '../features/wallet/walletStatus'
+import { deriveWalletSessionModel, walletProviderChoices } from '../features/wallet/walletStatus'
 
 type AppRuntime = ReturnType<typeof useAppRuntime>
 
@@ -33,6 +33,7 @@ export function useWalletRuntime({
   const {
     handleOpenWalletConnection,
     handleRefreshWalletProviders,
+    handleSelectWalletProvider,
     refreshWalletConnectionState,
     refreshWalletSessionState,
     setWalletError,
@@ -45,6 +46,7 @@ export function useWalletRuntime({
 
   const walletSession = deriveWalletSessionModel(walletState, walletDiscoveryReady, expectedWalletChainId, expectedWalletNodeUrl)
   const walletSetupState = walletSession.status
+  const walletChoices = walletDiscoveryReady ? walletProviderChoices(walletState) : []
   const selectedAuthorityState = useSelectedAuthority({
     walletSession,
   })
@@ -114,6 +116,7 @@ export function useWalletRuntime({
     ensurePublicBalanceForLiveWrite,
     handleOpenWalletConnection,
     handleRefreshWalletProviders,
+    handleSelectWalletProvider,
     referralLookupKey,
     selectedAddress,
     selectedAuthority,
@@ -128,6 +131,7 @@ export function useWalletRuntime({
     walletDiscoveryRefreshing,
     walletError,
     walletBusy,
+    walletChoices,
     walletSession,
     walletSetupState,
     walletState,

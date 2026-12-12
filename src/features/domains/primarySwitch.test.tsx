@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
+import { POPUP_BLOCKED_CANCELLED_MESSAGE, POPUP_CLOSED_EARLY_MESSAGE } from '../../names/ui/errors'
 import { PrimaryElsewhereError } from '../../names/primaryLinks'
 import { PrimaryNameControl } from './PrimaryNameControl'
 import { setPrimaryDomainName, switchPrimaryDomainName, type PrimarySwitch } from './setPrimaryDomainName'
@@ -160,6 +161,28 @@ it('says the old primary name is cleared when the second approval is rejected', 
   expect(calls(h.submitNameWrite).map(call => call.functionName)).toEqual(['clear_primary_name', 'set_primary_name'])
   expect(h.props.setConnectedPrimaryName).toHaveBeenLastCalledWith(null)
   expect(h.props.setPrimaryError).toHaveBeenLastCalledWith('noahcandidate.dusk is no longer your primary name, and revfixproof.dusk wasn’t set. The wallet request was rejected. Turn Primary name on again to set it.')
+})
+
+it('preserves popup-specific cancellation wording on both first and second primary-switch approvals', async () => {
+  const firstClosed = setup({
+    outcomes: [() => ({ status: 'rejected', message: POPUP_CLOSED_EARLY_MESSAGE })],
+  })
+  await switchPrimaryDomainName({ ...firstClosed.props, primarySwitch: review } as never)
+  expect(firstClosed.props.setPrimaryError).toHaveBeenLastCalledWith(
+    `Nothing changed: noahcandidate.dusk is still your primary name. ${POPUP_CLOSED_EARLY_MESSAGE}`,
+  )
+
+  const secondBlocked = setup({
+    checks: [passes(), passes([])],
+    outcomes: [
+      () => ({ status: 'executed', txId: 'clear-tx' }),
+      () => ({ status: 'rejected', message: POPUP_BLOCKED_CANCELLED_MESSAGE }),
+    ],
+  })
+  await switchPrimaryDomainName({ ...secondBlocked.props, primarySwitch: review } as never)
+  expect(secondBlocked.props.setPrimaryError).toHaveBeenLastCalledWith(
+    `noahcandidate.dusk is no longer your primary name, and revfixproof.dusk wasn’t set. ${POPUP_BLOCKED_CANCELLED_MESSAGE} Turn Primary name on again to set it.`,
+  )
 })
 
 it('sends nothing and says why when the current primary name can’t be cleared now', async () => {
