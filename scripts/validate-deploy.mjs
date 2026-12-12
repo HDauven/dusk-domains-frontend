@@ -2,8 +2,9 @@ import { existsSync, readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { dirname } from 'node:path'
 import { parseEnv } from 'node:util'
+import { resolveWalletConnectUrl } from '@dusk/connect/popup'
 // The site's own reading of its env, so validation judges the env file as the build will.
-import { isProductionChain, runtimeChainId, runtimeEnvValue, runtimeUsesLens, runtimeWebWallet } from '../src/names/runtimeEnv.js'
+import { isMismatchedWebWalletHost, isProductionChain, runtimeChainId, runtimeEnvValue, runtimeUsesLens } from '../src/names/runtimeEnv.js'
 
 const env = parseEnv(readFileSync(process.argv[2], 'utf8'))
 const sha256 = path => createHash('sha256').update(readFileSync(path)).digest('hex')
@@ -103,9 +104,19 @@ if (production) {
   }
   const rawWebWallet = runtimeEnvValue(env, 'WEB_WALLET_CONNECT_URL')
   if (rawWebWallet && !/^(false|0|no|off|none)$/i.test(rawWebWallet)) {
-    const resolved = runtimeWebWallet(env, chainId)
-    if (!resolved.connectUrl || !resolved.connectUrl.startsWith('https://')) {
-      throw new Error(`VITE_DUSK_DOMAINS_WEB_WALLET_CONNECT_URL must be a valid HTTPS URL for ${chainId}.`)
+    const siteUrl = runtimeEnvValue(env, 'SITE_URL')
+    let selfOrigin
+    if (siteUrl) {
+      try { selfOrigin = new URL(siteUrl).origin } catch { selfOrigin = undefined }
+    }
+    let resolved
+    try {
+      resolved = resolveWalletConnectUrl(rawWebWallet, { allowLocalHttp: false, selfOrigin })
+    } catch (error) {
+      throw new Error(`Invalid VITE_DUSK_DOMAINS_WEB_WALLET_CONNECT_URL for ${chainId}: ${error instanceof Error ? error.message : String(error)}`, { cause: error })
+    }
+    if (isMismatchedWebWalletHost(new URL(resolved.connectUrl).hostname, chainId)) {
+      throw new Error(`VITE_DUSK_DOMAINS_WEB_WALLET_CONNECT_URL (${resolved.connectUrl}) does not match ${chainId}.`)
     }
   }
 }

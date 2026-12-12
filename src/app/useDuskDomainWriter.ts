@@ -113,10 +113,21 @@ export function useDuskDomainWriter({
         try {
           return await liveDuskDomainsApp.writeContract(params)
         } catch (error) {
-          // Transport failures can hide a broadcast; a local refusal or wallet rejection cannot.
+          // Transport failures can hide a broadcast; a local refusal, wallet rejection, or explicit
+          // pre-dispatch popup failure cannot. Keep outcome_unknown / request_timeout as potentially sent.
+          const reason = (error as { data?: { reason?: unknown } } | null)?.data?.reason
+          const preDispatchPopupFailure =
+            reason === 'popup_blocked'
+            || reason === 'popup_blocked_cancelled'
+            || reason === 'coop_or_popup_closed'
+            || reason === 'coop_or_handshake_timeout'
+            || reason === 'popup_closed'
+            || reason === 'wallet_closed'
+            || reason === 'popup_reloaded'
           walletRejected = error instanceof DuskWalletUserRejectedError
             || error instanceof WriteBalanceError
             || error instanceof WalletSessionChangedError
+            || preDispatchPopupFailure
             || (typeof error === 'object' && error !== null && 'code' in error && error.code === 4001)
           throw error
         }

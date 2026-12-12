@@ -33,35 +33,51 @@ export function runtimeUsesMulticall(env) {
   return /^(true|1|yes|on)$/i.test(value) ? true : /^(false|0|no|off)$/i.test(value) ? false : undefined
 }
 
-const DEFAULT_WEB_WALLET_CONNECT_URLS = {
-  'dusk:1': 'https://apps.dusk.network/wallet/connect.html',
-  'dusk:2': 'https://apps.testnet.dusk.network/wallet/connect.html',
-  'dusk:3': 'https://apps.devnet.dusk.network/wallet/connect.html',
-}
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
+const MAINNET_ONLY_WALLET_HOSTS = new Set(['apps.dusk.network', 'wallet.dusk.network'])
+
+/**
+ * Whether a wallet connect URL's host is incompatible with the configured Dusk chain.
+ * Mainnet refuses testnet/devnet/sepolia hosts; testnet/devnet refuse mainnet-only hosts.
+ */
+export function isMismatchedWebWalletHost(hostname, chainId) {
+  const host = String(hostname ?? '').trim().toLowerCase()
+  if (chainId === 'dusk:1') return /testnet|devnet|sepolia/iu.test(host)
+  if (chainId === 'dusk:2' || chainId === 'dusk:3') return MAINNET_ONLY_WALLET_HOSTS.has(host)
+  return false
+}
 
 /**
  * Standalone Dusk Web Wallet popup endpoint for browsers without an extension.
- * Mainnet/testnet/devnet default to their hosted Dusk Web Wallet; setting
- * VITE_DUSK_DOMAINS_WEB_WALLET_CONNECT_URL=off disables the fallback.
- * Loopback HTTP is only accepted off mainnet when VITE_DUSK_DOMAINS_WEB_WALLET_ALLOW_LOCAL_HTTP=true.
+ * Opt-in via VITE_DUSK_DOMAINS_WEB_WALLET_CONNECT_URL so deploys never point at an unshipped
+ * wallet endpoint by default. Validates the same URL invariants as @dusk/connect's popup transport:
+ * HTTPS (or loopback HTTP off mainnet when VITE_DUSK_DOMAINS_WEB_WALLET_ALLOW_LOCAL_HTTP=true),
+ * non-root document path, no credentials/query/fragment, and distinct origin from SITE_URL.
  */
 export function runtimeWebWallet(env, chainId = runtimeChainId(env)) {
   const raw = runtimeEnvValue(env, 'WEB_WALLET_CONNECT_URL')
   const allowLocalHttp = /^(true|1|yes|on)$/i.test(runtimeEnvValue(env, 'WEB_WALLET_ALLOW_LOCAL_HTTP')) && chainId !== 'dusk:1'
-  if (/^(false|0|no|off|none)$/i.test(raw)) return { connectUrl: null, allowLocalHttp: false }
-  const candidate = raw || DEFAULT_WEB_WALLET_CONNECT_URLS[chainId] || ''
-  if (!candidate) return { connectUrl: null, allowLocalHttp }
+  if (!raw || /^(false|0|no|off|none)$/i.test(raw)) return { connectUrl: null, allowLocalHttp: false }
   try {
-    const parsed = new URL(candidate)
+    const parsed = new URL(raw)
     if (parsed.username || parsed.password) return { connectUrl: null, allowLocalHttp }
+    if (parsed.search || parsed.hash) return { connectUrl: null, allowLocalHttp }
+    if (!parsed.pathname || parsed.pathname === '/') return { connectUrl: null, allowLocalHttp }
     const isHttps = parsed.protocol === 'https:'
     const isLoopbackHttp = parsed.protocol === 'http:' && allowLocalHttp && LOOPBACK_HOSTS.has(parsed.hostname)
     if (!isHttps && !isLoopbackHttp) return { connectUrl: null, allowLocalHttp }
-    if (chainId === 'dusk:1' && /testnet|devnet|sepolia/iu.test(parsed.hostname)) {
+    if (isMismatchedWebWalletHost(parsed.hostname, chainId)) {
       return { connectUrl: null, allowLocalHttp: false }
     }
-    return { connectUrl: parsed.toString(), allowLocalHttp }
+    const siteUrl = runtimeEnvValue(env, 'SITE_URL')
+    if (siteUrl) {
+      try {
+        if (new URL(siteUrl).origin === parsed.origin) return { connectUrl: null, allowLocalHttp }
+      } catch {
+        // Ignore malformed SITE_URL here; runtime also checks window.location.origin.
+      }
+    }
+    return { connectUrl: parsed.href, allowLocalHttp }
   } catch {
     return { connectUrl: null, allowLocalHttp }
   }

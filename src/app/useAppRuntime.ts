@@ -34,7 +34,7 @@ export function useAppRuntime(env: DuskDomainsRuntimeEnv) {
   ), [runtimeConfig.nodeUrl])
   const [walletOpen, setWalletOpen] = useState(false)
   const [blockedPopup, setBlockedPopup] = useState<{ open: () => void; cancel: () => void } | null>(null)
-  const baseWallet = useMemo(() => {
+  const { baseWallet, fallbackLifecycle } = useMemo(() => {
     const onPopupBlocked = (ctx: PopupBlockedContext) => new Promise<Window | null>((resolve) => {
       let settled = false
       const finish = (win: Window | null) => {
@@ -65,15 +65,22 @@ export function useAppRuntime(env: DuskDomainsRuntimeEnv) {
       connectUrl: runtimeConfig.webWallet.connectUrl,
       allowLocalHttp: runtimeConfig.webWallet.allowLocalHttp,
       onPopupBlocked,
+      lazyActivate: true,
     })
-    return new DuskWallet({
-      autoRefresh: false,
-      ...(fallbackProvider ? { fallbackProvider } : {}),
-    })
+    return {
+      baseWallet: new DuskWallet({
+        autoRefresh: false,
+        ...(fallbackProvider ? { fallbackProvider } : {}),
+      }),
+      fallbackLifecycle: fallbackProvider
+        ? { activate: fallbackProvider.activate, destroy: fallbackProvider.destroy }
+        : undefined,
+    }
   }, [runtimeConfig.chainId, runtimeConfig.nodeUrl, runtimeConfig.webWallet.allowLocalHttp, runtimeConfig.webWallet.connectUrl])
-  const wallet = useMemo(() => createWalletSession(baseWallet), [baseWallet])
+  const wallet = useMemo(() => createWalletSession(baseWallet, fallbackLifecycle), [baseWallet, fallbackLifecycle])
   const connectKit = useMemo(() => ({
     wallet,
+    activate: wallet.activate,
     open: () => setWalletOpen(true),
     close: () => setWalletOpen(false),
     subscribe: wallet.subscribe.bind(wallet),

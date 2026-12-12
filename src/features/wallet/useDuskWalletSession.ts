@@ -37,6 +37,7 @@ export function useDuskWalletSession(
 
   const refreshWalletConnectionState = useCallback(async (timeoutMs = 400) => {
     try {
+      await wallet.ready()
       await wallet.discoverProviders({ timeoutMs })
     } finally {
       await refreshWalletSessionState()

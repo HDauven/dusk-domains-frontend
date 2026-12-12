@@ -27,6 +27,7 @@ export function useWalletBootstrap({
       destroyTimerRef.current = null
     }
 
+    connectKit.activate?.()
     const unsubscribe = connectKit.subscribe((nextState) => {
       globalThis.queueMicrotask(() => {
         if (mounted) setWalletState(nextState)

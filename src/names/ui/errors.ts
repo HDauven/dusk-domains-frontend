@@ -38,20 +38,32 @@ const primaryRefusals: Record<string, Record<string, string>> = {
 export const QUOTE_AGAIN_MESSAGE = 'The price needs checking again before you sign. Try again.'
 /** A contract the site couldn't verify for signing, so nothing was sent. */
 export const UNVERIFIED_CONTRACT_MESSAGE = 'This site couldn’t verify a Dusk Domains contract for signing, so nothing was sent. Refresh and try again.'
+export const OUTCOME_UNKNOWN_MESSAGE = 'Dusk Wallet closed after starting this transaction. Check your wallet activity before trying again.'
+export const POPUP_BLOCKED_CANCELLED_MESSAGE = 'Cancelled. Dusk Wallet wasn’t opened.'
+export const POPUP_BLOCKED_MESSAGE = 'Your browser blocked the Dusk Wallet window. Allow popups for this site and try again.'
+export const POPUP_CLOSED_EARLY_MESSAGE = 'Dusk Wallet closed before the request started. Try again.'
+export const POPUP_HANDSHAKE_TIMEOUT_MESSAGE = 'Dusk Wallet did not respond. Check your connection or popup settings and try again.'
+export const POPUP_REQUEST_TIMEOUT_MESSAGE = 'Dusk Wallet timed out waiting for a response. Check your wallet activity before trying again.'
+
+const POPUP_USER_MESSAGES = new Set([
+  OUTCOME_UNKNOWN_MESSAGE,
+  POPUP_BLOCKED_CANCELLED_MESSAGE,
+  POPUP_BLOCKED_MESSAGE,
+  POPUP_CLOSED_EARLY_MESSAGE,
+  POPUP_HANDSHAKE_TIMEOUT_MESSAGE,
+  POPUP_REQUEST_TIMEOUT_MESSAGE,
+])
 
 export function userFacingErrorMessage(error: unknown, fallback: string = defaultErrorMessage, context: ErrorContext = {}): string {
   if (error instanceof Error && error.name === 'UnverifiedQuoteError') return QUOTE_AGAIN_MESSAGE
   if (error instanceof Error && error.name === 'UnverifiedContractError') return UNVERIFIED_CONTRACT_MESSAGE
   const reason = (error as { data?: { reason?: unknown } } | null)?.data?.reason
-  if (reason === 'outcome_unknown') {
-    return 'Dusk Wallet closed after starting this transaction. Check your wallet activity before trying again.'
-  }
-  if (reason === 'popup_blocked_cancelled') {
-    return 'Cancelled. Dusk Wallet wasn’t opened.'
-  }
-  if (reason === 'popup_blocked') {
-    return 'Your browser blocked the Dusk Wallet window. Allow popups for this site and try again.'
-  }
+  if (reason === 'outcome_unknown') return OUTCOME_UNKNOWN_MESSAGE
+  if (reason === 'popup_blocked_cancelled') return POPUP_BLOCKED_CANCELLED_MESSAGE
+  if (reason === 'popup_blocked') return POPUP_BLOCKED_MESSAGE
+  if (reason === 'coop_or_popup_closed' || reason === 'popup_closed' || reason === 'wallet_closed' || reason === 'popup_reloaded') return POPUP_CLOSED_EARLY_MESSAGE
+  if (reason === 'coop_or_handshake_timeout') return POPUP_HANDSHAKE_TIMEOUT_MESSAGE
+  if (reason === 'request_timeout') return POPUP_REQUEST_TIMEOUT_MESSAGE
   return userFacingMessageFromText(error instanceof Error ? error.message : String(error), fallback, context)
 }
 
@@ -62,6 +74,7 @@ export function userFacingMessageFromText(
 ): string {
   const trimmed = String(message ?? '').trim()
   if (!trimmed) return ''
+  if (POPUP_USER_MESSAGES.has(trimmed)) return trimmed
   if (trimmed.startsWith('Insufficient public DUSK for ')) return trimmed
   const refusal = /\bDuskDS:v\d+:(\w+)\b/.exec(trimmed)?.[1]
   const primary = refusal && context.functionName ? primaryRefusals[context.functionName]?.[refusal] : undefined
@@ -154,7 +167,7 @@ export function isTechnicalErrorMessage(message: string | undefined): boolean {
 }
 
 export function isWalletLockedMessage(message: string | undefined): boolean {
-  return /wallet.*locked|locked.*wallet|site is not connected|not connected|unauthori[sz]ed/i.test(
+  return /wallet.*\blocked\b|\blocked\b.*wallet|site is not connected|not connected|unauthori[sz]ed/i.test(
     String(message ?? ''),
   )
 }

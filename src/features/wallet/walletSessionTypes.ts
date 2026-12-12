@@ -13,6 +13,7 @@ export type DuskWalletLike = {
 
 export type DuskConnectKitLike = {
   wallet: DuskWalletLike
+  activate?: () => void
   close?: () => void
   open: () => void
   destroy: () => void

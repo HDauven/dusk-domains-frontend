@@ -14,12 +14,18 @@ const isConnectRefreshRace = (error: unknown) => {
 
 // Only current refreshes publish connected profiles. Provider events invalidate
 // the snapshot immediately, independently of responses still in flight.
-export function createWalletSession(wallet = new DuskWallet({ autoRefresh: false })) {
+const MAX_REFRESH_RACE_RETRIES = 8
+
+export function createWalletSession(
+  wallet = new DuskWallet({ autoRefresh: false }),
+  lifecycle: { activate?: () => void; destroy?: () => void } = {},
+) {
   clearClaimOwner()
   let explicitlyDisconnected = false
   let destroyed = false
   let generation = 0
   let connectionAttempt = 0
+  let inFlightShieldedRequest = 0
   let current = wallet.state
   let activeRefresh: Promise<WalletSessionState> | null = null
   let queuedRefresh = false
@@ -39,11 +45,13 @@ export function createWalletSession(wallet = new DuskWallet({ autoRefresh: false
       return activeRefresh
     }
     activeRefresh = Promise.resolve().then(async () => {
+      let raceRetries = 0
       do {
         queuedRefresh = false
         const started = generation
         try {
           const refreshed = await wallet.refresh()
+          raceRetries = 0
           if (started === generation && !destroyed) {
             current = refreshed
             clearClaimOwner()
@@ -51,7 +59,8 @@ export function createWalletSession(wallet = new DuskWallet({ autoRefresh: false
             publish()
           }
         } catch (error) {
-          if (!isConnectRefreshRace(error)) throw error
+          if (!isConnectRefreshRace(error) || raceRetries >= MAX_REFRESH_RACE_RETRIES) throw error
+          raceRetries++
           if (!destroyed) queuedRefresh = true
         }
       } while (queuedRefresh && !destroyed)
@@ -59,7 +68,29 @@ export function createWalletSession(wallet = new DuskWallet({ autoRefresh: false
     }).finally(() => { activeRefresh = null })
     return activeRefresh
   }
-  const onProviderEvent = () => {
+  const isSameProfileShieldedEnrichment = (payload: unknown): payload is DuskWalletState['profiles'] => {
+    if (inFlightShieldedRequest <= 0 || explicitlyDisconnected || !current.authorized || !current.selectedProfile) return false
+    if (!Array.isArray(payload) || payload.length === 0) return false
+    const first = payload[0] as { account?: unknown; profileId?: unknown; shieldedAddress?: unknown } | null
+    if (!first || typeof first !== 'object') return false
+    return first.account === current.selectedProfile.account
+      && first.profileId === current.selectedProfile.profileId
+      && typeof first.shieldedAddress === 'string'
+      && first.shieldedAddress.trim().length > 0
+  }
+  const eventHandlers = new Map<(typeof events)[number], (payload?: unknown) => void>()
+  const onProviderEvent = (event?: (typeof events)[number], payload?: unknown) => {
+    if (event === 'profilesChanged' && isSameProfileShieldedEnrichment(payload)) {
+      current = {
+        ...current,
+        profiles: payload,
+        accounts: payload.map(profile => profile.account),
+        selectedProfile: payload[0] ?? current.selectedProfile,
+        selectedAddress: payload[0]?.account ?? current.selectedAddress,
+      }
+      publish()
+      return
+    }
     generation++
     clearClaimOwner()
     // Events can revoke a session immediately; only a completed read can restore it.
@@ -67,11 +98,14 @@ export function createWalletSession(wallet = new DuskWallet({ autoRefresh: false
     publish()
     void refresh(true).catch(() => {})
   }
+  for (const event of events) {
+    eventHandlers.set(event, (payload?: unknown) => onProviderEvent(event, payload))
+  }
   const unsubscribe = wallet.subscribe(() => {
     if (wallet.provider !== provider) {
-      events.forEach(event => provider?.off?.(event, onProviderEvent))
+      events.forEach(event => provider?.off?.(event, eventHandlers.get(event)!))
       provider = wallet.provider
-      events.forEach(event => provider?.on?.(event, onProviderEvent))
+      events.forEach(event => provider?.on?.(event, eventHandlers.get(event)!))
       onProviderEvent()
     }
     const { installed, availableProviders, providerId, providerInfo } = wallet.state
@@ -103,6 +137,7 @@ export function createWalletSession(wallet = new DuskWallet({ autoRefresh: false
 
   return {
     get state() { return state() },
+    activate: () => { if (!destroyed) lifecycle.activate?.() },
     ready: () => wallet.ready(),
     discoverProviders: (options?: { timeoutMs?: number }) => wallet.discoverProviders(options),
     prepareGesture: (options?: PrepareFromGestureOptions) => (
@@ -155,7 +190,14 @@ export function createWalletSession(wallet = new DuskWallet({ autoRefresh: false
       return wallet.disconnect()
     },
     getPublicBalance: () => readForSession(() => wallet.getPublicBalance()),
-    requestShieldedAddress: (params?: RequestShieldedAddressParams) => readForSession(() => wallet.requestShieldedAddress(params)),
+    requestShieldedAddress: (params?: RequestShieldedAddressParams) => readForSession(async () => {
+      inFlightShieldedRequest++
+      try {
+        return await wallet.requestShieldedAddress(params)
+      } finally {
+        inFlightShieldedRequest--
+      }
+    }),
     switchChain: (params: SwitchChainParams) => wallet.switchChain(params),
     subscribe(listener: (state: WalletSessionState) => void) {
       listeners.add(listener)
@@ -167,9 +209,10 @@ export function createWalletSession(wallet = new DuskWallet({ autoRefresh: false
       destroyed = true
       generation++
       unsubscribe()
-      events.forEach(event => provider?.off?.(event, onProviderEvent))
+      events.forEach(event => provider?.off?.(event, eventHandlers.get(event)!))
       listeners.clear()
       wallet.destroy()
+      lifecycle.destroy?.()
     },
   }
 }

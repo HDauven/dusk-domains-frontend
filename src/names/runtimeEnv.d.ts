@@ -8,6 +8,8 @@ export function isProductionChain(chainId: string): boolean
 export function runtimeUsesLens(env: Record<string, unknown>): boolean
 /** Whether the site batches its node reads through the multicall: undefined for the SDK's default, else VITE_DUSK_DOMAINS_USE_MULTICALL's. */
 export function runtimeUsesMulticall(env: Record<string, unknown>): boolean | undefined
+/** Whether a wallet connect URL's host is incompatible with the configured Dusk chain. */
+export function isMismatchedWebWalletHost(hostname: string, chainId: string): boolean
 /** Standalone Dusk Web Wallet popup endpoint and loopback HTTP dev opt-in. */
 export function runtimeWebWallet(env: Record<string, unknown>, chainId?: string): {
   connectUrl: string | null
