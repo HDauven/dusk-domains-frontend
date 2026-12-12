@@ -165,7 +165,24 @@ describe('createWebWalletFallback', () => {
     await expect(detail!.provider.request({ method: 'dusk_getPublicBalance' })).rejects.toMatchObject({
       code: 4100,
     })
+    await expect(detail!.provider.request({ method: 'dusk_estimateGas', params: {} })).rejects.toMatchObject({
+      code: 4900,
+    })
     detail!.destroy()
+
+    // Unactivated lazy provider also fails closed on balance and gas estimation without calling the node.
+    const lazyFetch = vi.fn()
+    const lazy = createWebWalletFallback({
+      chainId: 'dusk:2',
+      nodeUrl: 'https://testnet.nodes.dusk.network',
+      connectUrl: 'https://apps.testnet.dusk.network/wallet/connect.html',
+      fetchImpl: lazyFetch as unknown as typeof fetch,
+      lazyActivate: true,
+    })!
+    await expect(lazy.provider.request({ method: 'dusk_getPublicBalance' })).rejects.toMatchObject({ code: 4100 })
+    await expect(lazy.provider.request({ method: 'dusk_estimateGas', params: {} })).rejects.toMatchObject({ code: 4100 })
+    expect(lazyFetch).not.toHaveBeenCalled()
+    lazy.destroy()
   })
 
   it('defers window listener registration under lazyActivate and aborts pending blocked popups on destroy', async () => {
@@ -319,6 +336,9 @@ describe('createWebWalletFallback', () => {
       await expect(detail.provider.request({ method: 'dusk_getPublicBalance' })).rejects.toMatchObject({
         code: 4900,
       })
+      await expect(detail.provider.request({ method: 'dusk_estimateGas', params: {} })).rejects.toMatchObject({
+        code: 4900,
+      })
       expect(fetchImpl).toHaveBeenCalledTimes(2)
     } finally {
       detail.destroy()
@@ -381,7 +401,10 @@ describe('walletSession shielded-address enrichment and refresh race cap', () =>
       for (const nextProfiles of invalidCases) {
         profiles = [{ account: 'A', profileId: 'primary' }]
         provider.request = origRequest
+        // Drain any event-triggered refresh from the prior iteration, then refresh cleanly to {A, primary}.
         await session.refresh()
+        await session.refresh()
+        expect(session.state.selectedProfile).toEqual({ account: 'A', profileId: 'primary' })
         const genCase = session.state.generation
         provider.request = async <T>(args: { method: string }): Promise<T> => {
           if (args.method === 'dusk_requestShieldedAddress') {
@@ -569,6 +592,52 @@ describe('walletSession shielded-address enrichment and refresh race cap', () =>
       expect(mixedCalls).toBe(9)
     } finally {
       mixedSession.destroy()
+    }
+
+    // Stale-only race: continuous invalidations without thrown errors also cap at 9 reads and recover later.
+    const staleHandlers = new Map<string, Set<(payload?: unknown) => void>>()
+    const emitStale = (event: string, payload?: unknown) => staleHandlers.get(event)?.forEach(fn => fn(payload))
+    let staleCalls = 0
+    let keepInvalidating = true
+    const staleProvider: DuskProvider = {
+      isDusk: true,
+      isAuthorized: true,
+      async request<T>({ method }: { method: string }): Promise<T> {
+        if (method === 'dusk_chainId') return 'dusk:2' as T
+        if (method === 'dusk_profiles') return [{ account: 'A', profileId: 'primary' }] as T
+        return null as T
+      },
+      on(event, fn) {
+        let set = staleHandlers.get(event)
+        if (!set) { set = new Set(); staleHandlers.set(event, set) }
+        set.add(fn)
+      },
+      off(event, fn) { staleHandlers.get(event)?.delete(fn) },
+    }
+    const staleBase = new DuskWallet({ provider: staleProvider, autoRefresh: false, rememberLastUsedProvider: false })
+    vi.spyOn(staleBase, 'refresh').mockImplementation(async () => {
+      staleCalls++
+      if (keepInvalidating) emitStale('chainChanged', `dusk:${staleCalls}`)
+      return {
+        ...staleBase.state,
+        authorized: true,
+        chainId: 'dusk:2',
+        profiles: [{ account: 'A', profileId: 'primary' }],
+        accounts: ['A'],
+        selectedProfile: { account: 'A', profileId: 'primary' },
+        selectedAddress: 'A',
+      }
+    })
+    const staleSession = createWalletSession(staleBase)
+    try {
+      await staleSession.refresh()
+      expect(staleCalls).toBe(9)
+      expect(staleSession.state.selectedAddress).toBeNull()
+      keepInvalidating = false
+      await staleSession.refresh()
+      expect(staleSession.state.selectedAddress).toBe('A')
+    } finally {
+      staleSession.destroy()
     }
   })
 })

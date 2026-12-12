@@ -76,7 +76,6 @@ export async function fetchDuskPublicBalance(
   })
   if (!response.ok) throw new Error(BALANCE_ERROR_MESSAGE)
   const body = parseJsonObject(await response.text(), BALANCE_ERROR_MESSAGE)
-  if (!Object.hasOwn(body, 'balance')) throw new Error(BALANCE_ERROR_MESSAGE)
   return parseU64Lux(body.balance, BALANCE_ERROR_MESSAGE)
 }
 
@@ -209,11 +208,8 @@ export function createWebWalletFallback(options: {
       if (method === 'dusk_getCapabilities') return { provider: 'dusk-web-popup' } as T
       if (method === 'dusk_chainId') return null as T
       if (method === 'dusk_profiles') return [] as T
-      if (method === 'dusk_getPublicBalance') {
+      if (method === 'dusk_getPublicBalance' || method === 'dusk_estimateGas') {
         throw rpcError(ERROR_CODES.UNAUTHORIZED, 'Site is not connected to Dusk Wallet.')
-      }
-      if (method === 'dusk_estimateGas') {
-        return fetchDuskGasPrice(options.nodeUrl, args.params as { maxTransactions?: number } | undefined, fetchImpl) as Promise<T>
       }
       throw rpcError(ERROR_CODES.DISCONNECTED, 'Dusk Web Wallet provider is not active yet', { reason: 'provider_not_ready' })
     }
@@ -233,10 +229,10 @@ export function createWebWalletFallback(options: {
     }
     if (method === 'dusk_estimateGas') {
       const chainId = await inner.request<string | null>({ method: 'dusk_chainId' })
-      if (expected && chainId !== null && chainId.trim().toLowerCase() !== expected) {
+      if (expected && (typeof chainId !== 'string' || chainId.trim().toLowerCase() !== expected)) {
         throw rpcError(
           ERROR_CODES.DISCONNECTED,
-          `Wallet is connected to ${chainId}, expected ${options.chainId}.`,
+          `Wallet is connected to ${chainId ?? 'an unknown network'}, expected ${options.chainId}.`,
         )
       }
       return fetchDuskGasPrice(options.nodeUrl, args.params as { maxTransactions?: number } | undefined, fetchImpl) as Promise<T>

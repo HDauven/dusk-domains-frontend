@@ -8,7 +8,7 @@ import {
   type DuskProvider,
   type DuskWalletState,
 } from '@dusk/connect'
-import { POPUP_PROTOCOL_ID, POPUP_PROTOCOL_VERSION } from '@dusk/connect/popup'
+import { DEFAULT_WEB_WALLET_RDNS, POPUP_PROTOCOL_ID, POPUP_PROTOCOL_VERSION } from '@dusk/connect/popup'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AppShell } from '../../app/AppShell'
 import { useAppRuntime } from '../../app/useAppRuntime'
@@ -380,6 +380,7 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
         })
       }
       expect(model.shellProps.wallet.walletStatus).toBe('connected')
+      expect(model.shellProps.wallet.blockedPopup).toBeNull()
 
       await act(async () => {
         model.shellProps.wallet.walletDialog.onDisconnect()
@@ -519,19 +520,22 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
 
 describe('useDuskDomainWriter pre-dispatch vs outcome_unknown onNotBroadcast handling', () => {
   it.each([
-    ['popup_blocked_cancelled', 4001, 1, { reason: 'popup_blocked_cancelled' }, POPUP_BLOCKED_CANCELLED_MESSAGE],
-    ['popup_blocked', 4900, 1, { reason: 'popup_blocked' }, null],
-    ['coop_or_popup_closed', 4900, 1, { reason: 'coop_or_popup_closed' }, null],
-    ['coop_or_handshake_timeout', 4900, 1, { reason: 'coop_or_handshake_timeout' }, null],
-    ['popup_closed', 4001, 1, { reason: 'popup_closed' }, POPUP_CLOSED_EARLY_MESSAGE],
-    ['wallet_closed', 4001, 1, { reason: 'wallet_closed' }, POPUP_CLOSED_EARLY_MESSAGE],
-    ['popup_reloaded', 4900, 1, { reason: 'popup_reloaded' }, null],
-    ['opener_unreachable', 4900, 1, { reason: 'opener_unreachable' }, null],
-    ['explicit sent:false', -32603, 1, { sent: false }, null],
-    ['REQUEST_PENDING', -32002, 1, undefined, null],
-    ['outcome_unknown', 4900, 0, { reason: 'outcome_unknown' }, null],
-    ['request_timeout', 4900, 0, { reason: 'request_timeout' }, null],
-  ])('for %s (code %i), invokes onNotBroadcast %i time(s) and preserves popup tx message', async (label, code, expectedCalls, data, expectedRejectedMessage) => {
+    ['plain user rejection', 4001, 1, undefined, null, DEFAULT_WEB_WALLET_RDNS],
+    ['popup_blocked_cancelled', 4001, 1, { reason: 'popup_blocked_cancelled' }, POPUP_BLOCKED_CANCELLED_MESSAGE, DEFAULT_WEB_WALLET_RDNS],
+    ['popup_blocked', 4900, 1, { reason: 'popup_blocked' }, null, DEFAULT_WEB_WALLET_RDNS],
+    ['coop_or_popup_closed', 4900, 1, { reason: 'coop_or_popup_closed' }, null, DEFAULT_WEB_WALLET_RDNS],
+    ['coop_or_handshake_timeout', 4900, 1, { reason: 'coop_or_handshake_timeout' }, null, DEFAULT_WEB_WALLET_RDNS],
+    ['popup_closed', 4001, 1, { reason: 'popup_closed' }, POPUP_CLOSED_EARLY_MESSAGE, DEFAULT_WEB_WALLET_RDNS],
+    ['wallet_closed', 4001, 1, { reason: 'wallet_closed' }, POPUP_CLOSED_EARLY_MESSAGE, DEFAULT_WEB_WALLET_RDNS],
+    ['popup_reloaded', 4900, 1, { reason: 'popup_reloaded' }, null, DEFAULT_WEB_WALLET_RDNS],
+    ['opener_unreachable', 4900, 1, { reason: 'opener_unreachable' }, null, DEFAULT_WEB_WALLET_RDNS],
+    ['explicit sent:false', -32603, 1, { sent: false }, null, DEFAULT_WEB_WALLET_RDNS],
+    ['REQUEST_PENDING', -32002, 1, undefined, null, DEFAULT_WEB_WALLET_RDNS],
+    ['popup expected-network/account 4100 refusal', 4100, 1, undefined, null, DEFAULT_WEB_WALLET_RDNS],
+    ['extension 4100 refusal stays conservative', 4100, 0, undefined, null, 'network.dusk.wallet'],
+    ['outcome_unknown', 4900, 0, { reason: 'outcome_unknown' }, null, DEFAULT_WEB_WALLET_RDNS],
+    ['request_timeout', 4900, 0, { reason: 'request_timeout' }, null, DEFAULT_WEB_WALLET_RDNS],
+  ])('for %s (code %i), invokes onNotBroadcast %i time(s) and preserves popup tx message', async (label, code, expectedCalls, data, expectedRejectedMessage, rdns) => {
     const wallet = {
       state: {
         installed: true,
@@ -545,7 +549,7 @@ describe('useDuskDomainWriter pre-dispatch vs outcome_unknown onNotBroadcast han
         selectedProfile: { account: VALID_ACCOUNT, profileId: 'primary' },
         availableProviders: [],
         providerId: 'p1',
-        providerInfo: null,
+        providerInfo: { uuid: 'p1', name: rdns === DEFAULT_WEB_WALLET_RDNS ? 'Dusk Web Wallet' : 'Dusk Wallet', rdns, icon: '' },
         node: null,
       },
     }

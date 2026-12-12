@@ -1,5 +1,6 @@
 import { captureWalletSession } from '../features/wallet/captureWalletSession'
-import { DuskWalletUserRejectedError, ERROR_CODES } from '@dusk/connect'
+import { DuskWalletUnauthorizedError, DuskWalletUserRejectedError, ERROR_CODES } from '@dusk/connect'
+import { DEFAULT_WEB_WALLET_RDNS } from '@dusk/connect/popup'
 import { WriteBalanceError } from '@duskdomains/sdk'
 import { WalletSessionChangedError } from '../features/wallet/sessionWriteWallet'
 import { ConfirmationPause, readTransactionReceipt, waitForConfirmation, type ConfirmationState, type PendingConfirmation } from './confirmationRead'
@@ -114,11 +115,15 @@ export function useDuskDomainWriter({
           return await liveDuskDomainsApp.writeContract(params)
         } catch (error) {
           // Transport failures can hide a broadcast; a local refusal, wallet rejection, explicit
-          // pre-dispatch popup failure, or wallet-proven `data.sent === false` cannot. Keep
-          // outcome_unknown / request_timeout and untagged failures as potentially sent.
+          // pre-dispatch popup failure, web-popup authorization mismatch (`4100`), or wallet-proven
+          // `data.sent === false` cannot. Keep extension `4100`, outcome_unknown / request_timeout,
+          // and untagged failures conservative as potentially sent.
           const data = (error as { data?: { reason?: unknown; sent?: unknown } } | null)?.data
           const reason = data?.reason
           const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined
+          const isWebPopup = state.providerInfo?.rdns === DEFAULT_WEB_WALLET_RDNS
+          const webPopupUnauthorized = isWebPopup
+            && (error instanceof DuskWalletUnauthorizedError || code === ERROR_CODES.UNAUTHORIZED)
           const preDispatchPopupFailure =
             reason === 'popup_blocked'
             || reason === 'popup_blocked_cancelled'
@@ -132,6 +137,7 @@ export function useDuskDomainWriter({
             || error instanceof WriteBalanceError
             || error instanceof WalletSessionChangedError
             || preDispatchPopupFailure
+            || webPopupUnauthorized
             || data?.sent === false
             || code === ERROR_CODES.USER_REJECTED
             || code === ERROR_CODES.REQUEST_PENDING
