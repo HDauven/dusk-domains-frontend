@@ -71,6 +71,10 @@ export function useDuskWalletSession(
 
   const handleOpenWalletConnection = useCallback(async () => {
     if (busy.current) return
+    const currentStatus = walletConnectionStatus(wallet.state, walletDiscoveryReady, expectedChainId, expectedNodeUrl)
+    if (walletDiscoveryReady && currentStatus !== 'connected' && currentStatus !== 'missing') {
+      wallet.prepareGesture?.()
+    }
     busy.current = true
     setWalletBusy(true)
     setWalletError('')
@@ -94,7 +98,7 @@ export function useDuskWalletSession(
       setWalletBusy(false)
       if (!openModal) connectKit.close?.()
     }
-  }, [connectKit, connectOptions, expectedChainId, expectedNodeUrl, refreshWalletConnectionState, refreshWalletSessionState, wallet])
+  }, [connectKit, connectOptions, expectedChainId, expectedNodeUrl, refreshWalletConnectionState, refreshWalletSessionState, wallet, walletDiscoveryReady])
 
   const handleRefreshWalletProviders = useCallback(async () => {
     setWalletDiscoveryRefreshing(true)

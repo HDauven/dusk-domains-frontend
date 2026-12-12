@@ -32,3 +32,18 @@ export function WalletDialog({ open, busy, error, status, address, onClose, onCo
     </div>
   </Dialog>
 }
+
+export function PopupBlockedDialog({ open, onOpen, onCancel }: {
+  open: boolean
+  onOpen: () => void
+  onCancel: () => void
+}) {
+  return <Dialog open={open} onClose={onCancel} labelledBy="popup-blocked-heading" className="wallet-dialog">
+    <h2 id="popup-blocked-heading">Continue in Dusk Wallet</h2>
+    <p>Your browser blocked the Dusk Wallet window. Click below to open it and finish your request.</p>
+    <div className="wallet-dialog-actions">
+      <Button variant="primary" onClick={onOpen}>Continue in Dusk Wallet</Button>
+      <Button variant="quiet" onClick={onCancel}>Cancel</Button>
+    </div>
+  </Dialog>
+}

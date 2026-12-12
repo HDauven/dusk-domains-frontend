@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { dirname } from 'node:path'
 import { parseEnv } from 'node:util'
 // The site's own reading of its env, so validation judges the env file as the build will.
-import { isProductionChain, runtimeChainId, runtimeEnvValue, runtimeUsesLens } from '../src/names/runtimeEnv.js'
+import { isProductionChain, runtimeChainId, runtimeEnvValue, runtimeUsesLens, runtimeWebWallet } from '../src/names/runtimeEnv.js'
 
 const env = parseEnv(readFileSync(process.argv[2], 'utf8'))
 const sha256 = path => createHash('sha256').update(readFileSync(path)).digest('hex')
@@ -94,5 +94,18 @@ if (!withoutManifest) {
     const path = `${dirname(file)}/${listed.driver.path}`
     if (!existsSync(path) || sha256(path) !== lens.sha256)
       throw new Error(`The manifest's lens driver ${listed.driver.path} is missing or changed`)
+  }
+}
+
+if (production) {
+  if (/^(true|1|yes|on)$/i.test(runtimeEnvValue(env, 'WEB_WALLET_ALLOW_LOCAL_HTTP'))) {
+    throw new Error(`VITE_DUSK_DOMAINS_WEB_WALLET_ALLOW_LOCAL_HTTP is for local development only and cannot be enabled for ${chainId}.`)
+  }
+  const rawWebWallet = runtimeEnvValue(env, 'WEB_WALLET_CONNECT_URL')
+  if (rawWebWallet && !/^(false|0|no|off|none)$/i.test(rawWebWallet)) {
+    const resolved = runtimeWebWallet(env, chainId)
+    if (!resolved.connectUrl || !resolved.connectUrl.startsWith('https://')) {
+      throw new Error(`VITE_DUSK_DOMAINS_WEB_WALLET_CONNECT_URL must be a valid HTTPS URL for ${chainId}.`)
+    }
   }
 }

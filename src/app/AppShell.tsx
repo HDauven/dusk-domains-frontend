@@ -3,7 +3,7 @@ import { TransactionStatusNotice } from '../components/status/TransactionStatusN
 import { NetworkFreshnessContext } from './networkFreshness'
 import { useIndexerFreshness } from './useIndexerFreshness'
 import { NetworkStatus } from './NetworkStatus'
-import { WalletDialog } from '../components/wallet/WalletDialog'
+import { PopupBlockedDialog, WalletDialog } from '../components/wallet/WalletDialog'
 import type { ComponentProps, ReactNode } from 'react'
 import { OperatorPauseBanner } from './OperatorPauseBanner'
 import { unpaused, type OperatorPause } from './operatorPause'
@@ -29,6 +29,7 @@ export function AppShell({ networkStatus, pendingConfirmation, pause = unpaused,
   sites?: NetworkSites
   skyNames: SkyName[]
   wallet: {
+    blockedPopup?: { open: () => void; cancel: () => void } | null
     walletDialog?: ComponentProps<typeof WalletDialog>
     onOpenWallet: () => void
     walletState: DuskWalletState
@@ -44,6 +45,7 @@ export function AppShell({ networkStatus, pendingConfirmation, pause = unpaused,
   }
 }) {
   const {
+    blockedPopup,
     walletDialog,
     onOpenWallet,
     walletState,
@@ -93,6 +95,7 @@ export function AppShell({ networkStatus, pendingConfirmation, pause = unpaused,
       </main>
 
       {walletDialog ? <WalletDialog {...walletDialog} /> : null}
+      {blockedPopup ? <PopupBlockedDialog open onOpen={blockedPopup.open} onCancel={blockedPopup.cancel} /> : null}
 
       <SiteFooter links={launchLinks} onMainViewChange={onMainViewChange} />
     </div>

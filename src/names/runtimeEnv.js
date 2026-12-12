@@ -32,3 +32,37 @@ export function runtimeUsesMulticall(env) {
   const value = runtimeEnvValue(env, 'USE_MULTICALL')
   return /^(true|1|yes|on)$/i.test(value) ? true : /^(false|0|no|off)$/i.test(value) ? false : undefined
 }
+
+const DEFAULT_WEB_WALLET_CONNECT_URLS = {
+  'dusk:1': 'https://apps.dusk.network/wallet/connect.html',
+  'dusk:2': 'https://apps.testnet.dusk.network/wallet/connect.html',
+  'dusk:3': 'https://apps.devnet.dusk.network/wallet/connect.html',
+}
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
+
+/**
+ * Standalone Dusk Web Wallet popup endpoint for browsers without an extension.
+ * Mainnet/testnet/devnet default to their hosted Dusk Web Wallet; setting
+ * VITE_DUSK_DOMAINS_WEB_WALLET_CONNECT_URL=off disables the fallback.
+ * Loopback HTTP is only accepted off mainnet when VITE_DUSK_DOMAINS_WEB_WALLET_ALLOW_LOCAL_HTTP=true.
+ */
+export function runtimeWebWallet(env, chainId = runtimeChainId(env)) {
+  const raw = runtimeEnvValue(env, 'WEB_WALLET_CONNECT_URL')
+  const allowLocalHttp = /^(true|1|yes|on)$/i.test(runtimeEnvValue(env, 'WEB_WALLET_ALLOW_LOCAL_HTTP')) && chainId !== 'dusk:1'
+  if (/^(false|0|no|off|none)$/i.test(raw)) return { connectUrl: null, allowLocalHttp: false }
+  const candidate = raw || DEFAULT_WEB_WALLET_CONNECT_URLS[chainId] || ''
+  if (!candidate) return { connectUrl: null, allowLocalHttp }
+  try {
+    const parsed = new URL(candidate)
+    if (parsed.username || parsed.password) return { connectUrl: null, allowLocalHttp }
+    const isHttps = parsed.protocol === 'https:'
+    const isLoopbackHttp = parsed.protocol === 'http:' && allowLocalHttp && LOOPBACK_HOSTS.has(parsed.hostname)
+    if (!isHttps && !isLoopbackHttp) return { connectUrl: null, allowLocalHttp }
+    if (chainId === 'dusk:1' && /testnet|devnet|sepolia/iu.test(parsed.hostname)) {
+      return { connectUrl: null, allowLocalHttp: false }
+    }
+    return { connectUrl: parsed.toString(), allowLocalHttp }
+  } catch {
+    return { connectUrl: null, allowLocalHttp }
+  }
+}

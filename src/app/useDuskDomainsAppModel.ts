@@ -94,6 +94,7 @@ export function useDuskDomainsAppModel() {
         pendingReservationCount: workspace.registrationRuntime.pendingReservations.length,
       },
       wallet: {
+        blockedPopup: appRuntime.blockedPopup,
         walletState,
         walletStatus: walletSetupState,
         onOpenWallet: () => void handleOpenWalletConnection(),

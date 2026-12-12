@@ -42,6 +42,16 @@ export const UNVERIFIED_CONTRACT_MESSAGE = 'This site couldn’t verify a Dusk D
 export function userFacingErrorMessage(error: unknown, fallback: string = defaultErrorMessage, context: ErrorContext = {}): string {
   if (error instanceof Error && error.name === 'UnverifiedQuoteError') return QUOTE_AGAIN_MESSAGE
   if (error instanceof Error && error.name === 'UnverifiedContractError') return UNVERIFIED_CONTRACT_MESSAGE
+  const reason = (error as { data?: { reason?: unknown } } | null)?.data?.reason
+  if (reason === 'outcome_unknown') {
+    return 'Dusk Wallet closed after starting this transaction. Check your wallet activity before trying again.'
+  }
+  if (reason === 'popup_blocked_cancelled') {
+    return 'Cancelled. Dusk Wallet wasn’t opened.'
+  }
+  if (reason === 'popup_blocked') {
+    return 'Your browser blocked the Dusk Wallet window. Allow popups for this site and try again.'
+  }
   return userFacingMessageFromText(error instanceof Error ? error.message : String(error), fallback, context)
 }
 

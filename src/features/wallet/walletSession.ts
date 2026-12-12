@@ -1,8 +1,16 @@
-import { DuskWallet, type ConnectOptions, type DuskProvider, type DuskWalletState, type RequestShieldedAddressParams, type SwitchChainParams } from '@dusk/connect'
+import { DuskWallet, isWebPopupProvider, type ConnectOptions, type DuskProvider, type DuskWalletState, type PrepareFromGestureOptions, type RequestShieldedAddressParams, type SwitchChainParams } from '@dusk/connect'
 import { WalletSessionChangedError } from './sessionWriteWallet'
 import { clearClaimOwner, rememberClaimOwner } from './claimOwner'
 
 export type WalletSessionState = DuskWalletState & { explicitlyDisconnected: boolean; generation: number }
+
+const connectErrorReason = (error: unknown) =>
+  (error as { data?: { reason?: unknown } } | null)?.data?.reason
+const isConnectSessionChanged = (error: unknown) => connectErrorReason(error) === 'session_changed'
+const isConnectRefreshRace = (error: unknown) => {
+  const reason = connectErrorReason(error)
+  return reason === 'session_changed' || reason === 'network_changed'
+}
 
 // Only current refreshes publish connected profiles. Provider events invalidate
 // the snapshot immediately, independently of responses still in flight.
@@ -34,12 +42,17 @@ export function createWalletSession(wallet = new DuskWallet({ autoRefresh: false
       do {
         queuedRefresh = false
         const started = generation
-        const refreshed = await wallet.refresh()
-        if (started === generation && !destroyed) {
-          current = refreshed
-          clearClaimOwner()
-          if (!explicitlyDisconnected) rememberClaimOwner(current)
-          publish()
+        try {
+          const refreshed = await wallet.refresh()
+          if (started === generation && !destroyed) {
+            current = refreshed
+            clearClaimOwner()
+            if (!explicitlyDisconnected) rememberClaimOwner(current)
+            publish()
+          }
+        } catch (error) {
+          if (!isConnectRefreshRace(error)) throw error
+          if (!destroyed) queuedRefresh = true
         }
       } while (queuedRefresh && !destroyed)
       return state()
@@ -92,6 +105,9 @@ export function createWalletSession(wallet = new DuskWallet({ autoRefresh: false
     get state() { return state() },
     ready: () => wallet.ready(),
     discoverProviders: (options?: { timeoutMs?: number }) => wallet.discoverProviders(options),
+    prepareGesture: (options?: PrepareFromGestureOptions) => (
+      isWebPopupProvider(wallet.provider) ? wallet.provider.prepareFromGesture(options) : false
+    ),
     refresh: () => refresh(),
     async connect(options?: ConnectOptions) {
       const attempt = ++connectionAttempt
@@ -113,6 +129,16 @@ export function createWalletSession(wallet = new DuskWallet({ autoRefresh: false
         rememberClaimOwner(current)
         publish()
       } catch (error) {
+        if (isConnectSessionChanged(error)) {
+          await refresh(true).catch(() => {})
+          if (attempt === connectionAttempt) explicitlyDisconnected = wasDisconnected
+          clearClaimOwner()
+          publish()
+          if (attempt === connectionAttempt && wallet.provider === connectingProvider && !destroyed && (!current.authorized || !current.selectedProfile)) {
+            throw new Error('Unlock your wallet and try again.', { cause: error })
+          }
+          throw new WalletSessionChangedError()
+        }
         if (attempt === connectionAttempt) explicitlyDisconnected = wasDisconnected
         clearClaimOwner()
         publish()

@@ -8,6 +8,7 @@ export type DuskWalletLike = {
   ready: () => Promise<unknown>
   refresh: () => Promise<unknown>
   discoverProviders: (options?: { timeoutMs?: number }) => Promise<unknown>
+  prepareGesture?: (options?: { keepOpenForFlow?: boolean }) => boolean
 }
 
 export type DuskConnectKitLike = {

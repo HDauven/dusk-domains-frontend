@@ -1,5 +1,5 @@
 import type { ContractRole, ReleaseManifest } from '@duskdomains/sdk'
-import { runtimeChainId, runtimeEnvValue, runtimeUsesLens, runtimeUsesMulticall } from './runtimeEnv'
+import { runtimeChainId, runtimeEnvValue, runtimeUsesLens, runtimeUsesMulticall, runtimeWebWallet } from './runtimeEnv'
 import type { DuskDomainContractMap } from './commandTypes'
 export type DuskDomainsRuntimeEnv = Record<string, string | boolean | undefined>
 /** An app that supports .dusk names, with an optional https link. */
@@ -39,6 +39,10 @@ export type DuskDomainsRuntimeConfig = {
   missingLiveInputs: string[]
   warnings: string[]
   manifestUrl: string | null
+  webWallet: {
+    connectUrl: string | null
+    allowLocalHttp: boolean
+  }
 }
 export const roles = ['directory', 'policy', 'store', 'vault', 'resolver', 'marketplace'] as const
 export const isPlaceholderContractId = (id: string) =>
@@ -114,6 +118,7 @@ export function createDuskDomainsRuntimeConfig(env: DuskDomainsRuntimeEnv = {}):
     missingLiveInputs,
     warnings,
     manifestUrl: get('MANIFEST_URL') || null,
+    webWallet: runtimeWebWallet(env, chainId),
   }
 }
 /** Immutable deploy paths carry the SHA-256 of the driver, checked by the SDK loader. */
