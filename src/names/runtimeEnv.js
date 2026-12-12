@@ -51,12 +51,12 @@ export function isMismatchedWebWalletHost(hostname, chainId) {
  * Standalone Dusk Web Wallet popup endpoint for browsers without an extension.
  * Opt-in via VITE_DUSK_DOMAINS_WEB_WALLET_CONNECT_URL so deploys never point at an unshipped
  * wallet endpoint by default. Validates the same URL invariants as @dusk/connect's popup transport:
- * HTTPS (or loopback HTTP off mainnet when VITE_DUSK_DOMAINS_WEB_WALLET_ALLOW_LOCAL_HTTP=true),
+ * HTTPS (or loopback HTTP off production chains when VITE_DUSK_DOMAINS_WEB_WALLET_ALLOW_LOCAL_HTTP=true),
  * non-root document path, no credentials/query/fragment, and distinct origin from SITE_URL.
  */
 export function runtimeWebWallet(env, chainId = runtimeChainId(env)) {
   const raw = runtimeEnvValue(env, 'WEB_WALLET_CONNECT_URL')
-  const allowLocalHttp = /^(true|1|yes|on)$/i.test(runtimeEnvValue(env, 'WEB_WALLET_ALLOW_LOCAL_HTTP')) && chainId !== 'dusk:1'
+  const allowLocalHttp = /^(true|1|yes|on)$/i.test(runtimeEnvValue(env, 'WEB_WALLET_ALLOW_LOCAL_HTTP')) && !isProductionChain(chainId)
   if (!raw || /^(false|0|no|off|none)$/i.test(raw)) return { connectUrl: null, allowLocalHttp: false }
   try {
     const parsed = new URL(raw)

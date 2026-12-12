@@ -1,4 +1,5 @@
 import {
+  accountToHex,
   createWebPopupProviderDetail,
   ERROR_CODES,
   type DuskProfile,
@@ -7,6 +8,7 @@ import {
   type DuskProviderInfo,
   type DuskRpcRequest,
   type DuskWebPopupProvider,
+  type GasPriceResult,
   type PopupBlockedContext,
   type PrepareFromGestureOptions,
 } from '@dusk/connect'
@@ -15,10 +17,40 @@ import {
   DEFAULT_WEB_WALLET_RDNS,
   resolveWalletConnectUrl,
 } from '@dusk/connect/popup'
+import { lux, parseJson } from '@duskdomains/sdk'
 
-const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]+$/u
 const WEB_POPUP_BRAND = Symbol.for('dusk.connect.webPopupProvider')
 const BALANCE_ERROR_MESSAGE = 'Could not read the wallet public balance.'
+const GAS_PRICE_ERROR_MESSAGE = 'Could not read the network gas price.'
+
+function parseU64Lux(raw: unknown, errorMessage: string): string {
+  const text = typeof raw === 'bigint'
+    ? raw.toString()
+    : typeof raw === 'number' && Number.isSafeInteger(raw)
+      ? String(raw)
+      : typeof raw === 'string'
+        ? raw
+        : null
+  if (text === null) throw new Error(errorMessage)
+  try {
+    return lux(text)
+  } catch {
+    throw new Error(errorMessage)
+  }
+}
+
+function parseJsonObject(text: string, errorMessage: string): Record<string, unknown> {
+  let parsed: unknown
+  try {
+    parsed = parseJson(text, { canonicalIntegers: true })
+  } catch {
+    throw new Error(errorMessage)
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(errorMessage)
+  }
+  return parsed as Record<string, unknown>
+}
 
 /** Read a public Moonlight account balance in Lux directly from a Dusk node. */
 export async function fetchDuskPublicBalance(
@@ -29,7 +61,11 @@ export async function fetchDuskPublicBalance(
   const baseUrl = nodeUrl.trim()
   const key = account.trim()
   if (!baseUrl) throw new Error(BALANCE_ERROR_MESSAGE)
-  if (!BASE58_RE.test(key)) throw new Error('Dusk account is not valid base58.')
+  try {
+    accountToHex(key)
+  } catch {
+    throw new Error('Dusk account is not valid.')
+  }
 
   const endpoint = new URL(`/on/account:${encodeURIComponent(key)}/status`, baseUrl)
   const response = await fetchImpl(endpoint, {
@@ -39,12 +75,40 @@ export async function fetchDuskPublicBalance(
     body: '{}',
   })
   if (!response.ok) throw new Error(BALANCE_ERROR_MESSAGE)
-  const text = await response.text()
-  // Read as text to keep full u64 precision for balances above 2^53 Lux while rejecting decimals or exponents.
-  const match = /"balance"\s*:\s*(?:"(\d+)"|(\d+))(?=\s*[,}])/u.exec(text)
-  const value = match?.[1] ?? match?.[2]
-  if (!value) throw new Error(BALANCE_ERROR_MESSAGE)
-  return value
+  const body = parseJsonObject(await response.text(), BALANCE_ERROR_MESSAGE)
+  if (!Object.hasOwn(body, 'balance')) throw new Error(BALANCE_ERROR_MESSAGE)
+  return parseU64Lux(body.balance, BALANCE_ERROR_MESSAGE)
+}
+
+/** Read mempool gas-price statistics in Lux directly from a Dusk node. */
+export async function fetchDuskGasPrice(
+  nodeUrl: string,
+  params?: { maxTransactions?: number },
+  fetchImpl: typeof fetch = fetch,
+): Promise<GasPriceResult> {
+  const baseUrl = nodeUrl.trim()
+  if (!baseUrl) throw new Error(GAS_PRICE_ERROR_MESSAGE)
+
+  const maxTransactions = typeof params?.maxTransactions === 'number'
+    && Number.isFinite(params.maxTransactions)
+    && params.maxTransactions > 0
+    ? Math.floor(params.maxTransactions)
+    : null
+  const endpoint = new URL('/on/blocks/gas-price', baseUrl)
+  const response = await fetchImpl(endpoint, {
+    method: 'POST',
+    signal: AbortSignal.timeout(10_000),
+    headers: { Accept: 'application/json' },
+    ...(maxTransactions !== null ? { body: String(maxTransactions) } : {}),
+  })
+  if (!response.ok) throw new Error(GAS_PRICE_ERROR_MESSAGE)
+  const body = parseJsonObject(await response.text(), GAS_PRICE_ERROR_MESSAGE)
+  return {
+    average: parseU64Lux(body.average, GAS_PRICE_ERROR_MESSAGE),
+    max: parseU64Lux(body.max, GAS_PRICE_ERROR_MESSAGE),
+    median: parseU64Lux(body.median, GAS_PRICE_ERROR_MESSAGE),
+    min: parseU64Lux(body.min, GAS_PRICE_ERROR_MESSAGE),
+  }
 }
 
 function rpcError(code: number, message: string, data?: Record<string, unknown>) {
@@ -148,6 +212,9 @@ export function createWebWalletFallback(options: {
       if (method === 'dusk_getPublicBalance') {
         throw rpcError(ERROR_CODES.UNAUTHORIZED, 'Site is not connected to Dusk Wallet.')
       }
+      if (method === 'dusk_estimateGas') {
+        return fetchDuskGasPrice(options.nodeUrl, args.params as { maxTransactions?: number } | undefined, fetchImpl) as Promise<T>
+      }
       throw rpcError(ERROR_CODES.DISCONNECTED, 'Dusk Web Wallet provider is not active yet', { reason: 'provider_not_ready' })
     }
     if (method === 'dusk_getPublicBalance') {
@@ -163,6 +230,16 @@ export function createWebWalletFallback(options: {
       }
       const value = await fetchDuskPublicBalance(options.nodeUrl, account, fetchImpl)
       return { value } as T
+    }
+    if (method === 'dusk_estimateGas') {
+      const chainId = await inner.request<string | null>({ method: 'dusk_chainId' })
+      if (expected && chainId !== null && chainId.trim().toLowerCase() !== expected) {
+        throw rpcError(
+          ERROR_CODES.DISCONNECTED,
+          `Wallet is connected to ${chainId}, expected ${options.chainId}.`,
+        )
+      }
+      return fetchDuskGasPrice(options.nodeUrl, args.params as { maxTransactions?: number } | undefined, fetchImpl) as Promise<T>
     }
     return inner.request<T>(args)
   }

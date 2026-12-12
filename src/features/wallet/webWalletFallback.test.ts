@@ -2,7 +2,7 @@
 import { DuskWallet, isWebPopupProvider, type DuskProvider } from '@dusk/connect'
 import { POPUP_PROTOCOL_ID, POPUP_PROTOCOL_VERSION } from '@dusk/connect/popup'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { userFacingTxMessage } from '../../components/status/txStatus'
+import { txStatusCopy, userFacingTxMessage } from '../../components/status/txStatus'
 import { runtimeWebWallet } from '../../names/runtimeEnv'
 import {
   isWalletLockedMessage,
@@ -11,11 +11,13 @@ import {
   POPUP_BLOCKED_MESSAGE,
   POPUP_CLOSED_EARLY_MESSAGE,
   POPUP_HANDSHAKE_TIMEOUT_MESSAGE,
+  POPUP_OPENER_UNREACHABLE_MESSAGE,
+  POPUP_REQUEST_PENDING_MESSAGE,
   POPUP_REQUEST_TIMEOUT_MESSAGE,
   userFacingErrorMessage,
 } from '../../names/ui/errors'
 import { createWalletSession } from './walletSession'
-import { createWebWalletFallback, fetchDuskPublicBalance } from './webWalletFallback'
+import { createWebWalletFallback, fetchDuskGasPrice, fetchDuskPublicBalance } from './webWalletFallback'
 
 const VALID_ACCOUNT = '22xN6hPNXDVcYor5kQHJ8iuXZ1d2h3TPy9aKKaEA6LkWdxcA4rgJKy8VQoGCdsTU4i4njGBKadwarwdyqNCRuZm6sX1zFbjkq2CtZTgPV2JwSW6f815dkwA3o3J41PikytS2'
 
@@ -38,20 +40,53 @@ describe('fetchDuskPublicBalance', () => {
     )
   })
 
-  it('rejects partial decimals, scientific notation, invalid accounts, HTTP errors, and missing balance fields', async () => {
-    for (const body of ['{"balance":12.5,"nonce":1}', '{"balance":1e9,"nonce":1}', '{"balance":-5}', '{"balance":"12abc"}', '{"nonce":1}']) {
+  it('rejects partial decimals, scientific notation, truncated/nested JSON, invalid accounts, HTTP errors, and overflow', async () => {
+    for (const body of [
+      '{"balance":12.5,"nonce":1}',
+      '{"balance":1e9,"nonce":1}',
+      '{"balance":-5}',
+      '{"balance":"12abc"}',
+      '{"balance":18446744073709551616}',
+      '{"balance":100',
+      '{"nested":{"balance":100},"balance":12.5}',
+      '{"nested":{"balance":100},"balance":"12.5"}',
+      '{"balance":1,"balance":2}',
+      '{"nonce":1}',
+    ]) {
       const fetchImpl = vi.fn(async () => new Response(body, { status: 200 }))
       await expect(fetchDuskPublicBalance('https://testnet.nodes.dusk.network', VALID_ACCOUNT, fetchImpl as unknown as typeof fetch))
         .rejects.toThrow('Could not read the wallet public balance.')
     }
 
     const okFetch = vi.fn(async () => new Response('{"balance":1}', { status: 200 }))
-    await expect(fetchDuskPublicBalance('https://testnet.nodes.dusk.network', 'not-valid-0OIl', okFetch as unknown as typeof fetch))
-      .rejects.toThrow('not valid base58')
+    for (const badAccount of ['not-valid-0OIl', 'abc']) {
+      await expect(fetchDuskPublicBalance('https://testnet.nodes.dusk.network', badAccount, okFetch as unknown as typeof fetch))
+        .rejects.toThrow('Dusk account is not valid.')
+    }
+    expect(okFetch).not.toHaveBeenCalled()
 
-    const failFetch = vi.fn(async () => new Response('down', { status: 503 }))
+    // Non-2xx status must reject even if the body happens to contain a valid balance payload.
+    const failFetch = vi.fn(async () => new Response('{"balance":100}', { status: 503 }))
     await expect(fetchDuskPublicBalance('https://testnet.nodes.dusk.network', VALID_ACCOUNT, failFetch as unknown as typeof fetch))
       .rejects.toThrow('Could not read the wallet public balance.')
+  })
+})
+
+describe('fetchDuskGasPrice', () => {
+  it('reads u64 mempool gas-price stats from the node and rejects malformed or HTTP-error responses', async () => {
+    const fetchImpl = vi.fn(async () => new Response('{"average":2,"max":18446744073709551615,"median":3,"min":1}', { status: 200 }))
+    await expect(fetchDuskGasPrice('https://testnet.nodes.dusk.network', { maxTransactions: 50 }, fetchImpl as unknown as typeof fetch))
+      .resolves.toEqual({ average: '2', max: '18446744073709551615', median: '3', min: '1' })
+    expect(String((fetchImpl.mock.calls[0] as unknown[])[0])).toBe('https://testnet.nodes.dusk.network/on/blocks/gas-price')
+    expect((fetchImpl.mock.calls[0] as unknown[])[1]).toMatchObject({ method: 'POST', body: '50' })
+
+    const badStatus = vi.fn(async () => new Response('{"average":1,"max":1,"median":1,"min":1}', { status: 502 }))
+    await expect(fetchDuskGasPrice('https://testnet.nodes.dusk.network', undefined, badStatus as unknown as typeof fetch))
+      .rejects.toThrow('Could not read the network gas price.')
+
+    const badBody = vi.fn(async () => new Response('{"average":1.5,"max":1,"median":1,"min":1}', { status: 200 }))
+    await expect(fetchDuskGasPrice('https://testnet.nodes.dusk.network', undefined, badBody as unknown as typeof fetch))
+      .rejects.toThrow('Could not read the network gas price.')
   })
 })
 
@@ -97,9 +132,13 @@ describe('runtimeWebWallet', () => {
         VITE_DUSK_DOMAINS_WEB_WALLET_ALLOW_LOCAL_HTTP: 'true',
       }, 'dusk:1'],
       [{
-        VITE_DUSK_DOMAINS_WEB_WALLET_CONNECT_URL: 'http://example.com/wallet/connect.html',
+        VITE_DUSK_DOMAINS_WEB_WALLET_CONNECT_URL: 'http://localhost:4311/wallet/connect.html',
         VITE_DUSK_DOMAINS_WEB_WALLET_ALLOW_LOCAL_HTTP: 'true',
       }, 'dusk:2'],
+      [{
+        VITE_DUSK_DOMAINS_WEB_WALLET_CONNECT_URL: 'http://example.com/wallet/connect.html',
+        VITE_DUSK_DOMAINS_WEB_WALLET_ALLOW_LOCAL_HTTP: 'true',
+      }, 'dusk:0'],
     ]
     for (const [env, chainId] of cases) {
       expect(runtimeWebWallet(env, chainId).connectUrl).toBeNull()
@@ -107,7 +146,7 @@ describe('runtimeWebWallet', () => {
     expect(runtimeWebWallet({
       VITE_DUSK_DOMAINS_WEB_WALLET_CONNECT_URL: 'http://localhost:4311/wallet/connect.html',
       VITE_DUSK_DOMAINS_WEB_WALLET_ALLOW_LOCAL_HTTP: 'true',
-    }, 'dusk:2')).toEqual({
+    }, 'dusk:0')).toEqual({
       connectUrl: 'http://localhost:4311/wallet/connect.html',
       allowLocalHttp: true,
     })
@@ -174,8 +213,13 @@ describe('createWebWalletFallback', () => {
     await expect(pending).rejects.toMatchObject({ data: { reason: 'provider_destroyed' } })
   })
 
-  it('answers dusk_getPublicBalance from the node once authorized on the expected chain and rejects wrong or null chain', async () => {
-    const fetchImpl = vi.fn(async () => new Response('{"balance":42000000000,"nonce":1}', { status: 200 }))
+  it('answers dusk_getPublicBalance and dusk_estimateGas from the node on the expected chain and rejects wrong or null chain', async () => {
+    const fetchImpl = vi.fn(async (url: URL | string) => {
+      if (String(url).endsWith('/on/blocks/gas-price')) {
+        return new Response('{"average":2,"max":5,"median":3,"min":1}', { status: 200 })
+      }
+      return new Response('{"balance":42000000000,"nonce":1}', { status: 200 })
+    })
     const messageListeners = new Set<(event: unknown) => void>()
     const dispatchMsg = (data: unknown) => {
       const event = {
@@ -252,12 +296,21 @@ describe('createWebWalletFallback', () => {
       await expect(detail.provider.request({ method: 'dusk_getPublicBalance' })).resolves.toEqual({
         value: '42000000000',
       })
+      await expect(detail.provider.request({ method: 'dusk_estimateGas', params: {} })).resolves.toEqual({
+        average: '2',
+        max: '5',
+        median: '3',
+        min: '1',
+      })
       expect(openSpy).toHaveBeenCalledTimes(1)
-      expect(fetchImpl).toHaveBeenCalledTimes(1)
+      expect(fetchImpl).toHaveBeenCalledTimes(2)
 
       returnedChainId = 'dusk:1'
       await detail.provider.request({ method: 'dusk_requestProfiles' })
       await expect(detail.provider.request({ method: 'dusk_getPublicBalance' })).rejects.toMatchObject({
+        code: 4900,
+      })
+      await expect(detail.provider.request({ method: 'dusk_estimateGas', params: {} })).rejects.toMatchObject({
         code: 4900,
       })
 
@@ -266,7 +319,7 @@ describe('createWebWalletFallback', () => {
       await expect(detail.provider.request({ method: 'dusk_getPublicBalance' })).rejects.toMatchObject({
         code: 4900,
       })
-      expect(fetchImpl).toHaveBeenCalledTimes(1)
+      expect(fetchImpl).toHaveBeenCalledTimes(2)
     } finally {
       detail.destroy()
     }
@@ -310,18 +363,37 @@ describe('walletSession shielded-address enrichment and refresh race cap', () =>
       expect(session.state.generation).toBe(genBefore)
       expect(session.state.selectedProfile?.shieldedAddress).toBe('3vShielded1')
 
-      // Switching accounts during a shielded-address request still invalidates the session.
-      const origRequest = provider.request
-      provider.request = async <T>(args: { method: string }): Promise<T> => {
-        if (args.method === 'dusk_requestShieldedAddress') {
-          profiles = [{ account: 'B', profileId: 'secondary' }]
-          emit('profilesChanged', profiles)
-          return { address: '3vOther', account: 'B', profileId: 'secondary' } as T
-        }
-        return origRequest(args)
-      }
-      await expect(session.requestShieldedAddress({ account: 'A' })).rejects.toThrow('wallet session changed')
+      // Unsolicited profilesChanged with a shieldedAddress (no request in flight) still invalidates.
+      emit('profilesChanged', [{ account: 'A', profileId: 'primary', shieldedAddress: '3vUnsolicited' }])
       expect(session.state.generation).toBeGreaterThan(genBefore)
+      await session.refresh()
+
+      // Each identity/enrichment guard must reject when violated during an in-flight shielded request:
+      // 1) Different account EVEN WITH a shieldedAddress
+      // 2) Same account with different profileId WITH a shieldedAddress
+      // 3) Same account and profileId WITHOUT a shieldedAddress
+      const origRequest = provider.request
+      const invalidCases: Array<Array<{ account: string; profileId: string; shieldedAddress?: string }>> = [
+        [{ account: 'B', profileId: 'primary', shieldedAddress: '3vOtherAccount' }],
+        [{ account: 'A', profileId: 'secondary', shieldedAddress: '3vOtherProfile' }],
+        [{ account: 'A', profileId: 'primary' }],
+      ]
+      for (const nextProfiles of invalidCases) {
+        profiles = [{ account: 'A', profileId: 'primary' }]
+        provider.request = origRequest
+        await session.refresh()
+        const genCase = session.state.generation
+        provider.request = async <T>(args: { method: string }): Promise<T> => {
+          if (args.method === 'dusk_requestShieldedAddress') {
+            profiles = nextProfiles
+            emit('profilesChanged', nextProfiles)
+            return { address: '3vInvalid', account: nextProfiles[0]!.account, profileId: nextProfiles[0]!.profileId } as T
+          }
+          return origRequest(args)
+        }
+        await expect(session.requestShieldedAddress({ account: 'A' })).rejects.toThrow('wallet session changed')
+        expect(session.state.generation).toBeGreaterThan(genCase)
+      }
     } finally {
       session.destroy()
     }
@@ -419,6 +491,9 @@ describe('walletSession shielded-address enrichment and refresh race cap', () =>
     })
     const session = createWalletSession(base, { destroy: fallback.destroy })
     try {
+      // session.prepareGesture() must delegate directly to the web popup provider.
+      expect(session.prepareGesture()).toBe(true)
+      expect(hostWin.open).toHaveBeenCalledTimes(1)
       await session.connect()
       const genAfterConnect = session.state.generation
       await expect(session.requestShieldedAddress({ account: VALID_ACCOUNT })).resolves.toBe('3vPopupShielded')
@@ -429,7 +504,7 @@ describe('walletSession shielded-address enrichment and refresh race cap', () =>
     }
   })
 
-  it('caps consecutive session_changed retries inside refresh()', async () => {
+  it('caps consecutive and mixed (network_changed + stale-snapshot) refresh races', async () => {
     let calls = 0
     const fakeBase = {
       state: {
@@ -459,32 +534,79 @@ describe('walletSession shielded-address enrichment and refresh race cap', () =>
     await expect(session.refresh()).rejects.toThrow('Wallet session changed during request')
     expect(calls).toBe(9)
     session.destroy()
+
+    // Mixed race: alternating network_changed throws and stale/invalidated reads must stay bounded.
+    const handlers = new Map<string, Set<(payload?: unknown) => void>>()
+    const emit = (event: string, payload?: unknown) => handlers.get(event)?.forEach(fn => fn(payload))
+    let mixedCalls = 0
+    const provider: DuskProvider = {
+      isDusk: true,
+      isAuthorized: true,
+      async request<T>({ method }: { method: string }): Promise<T> {
+        if (method === 'dusk_chainId') return 'dusk:2' as T
+        if (method === 'dusk_profiles') return [{ account: 'A', profileId: 'primary' }] as T
+        return null as T
+      },
+      on(event, fn) {
+        let set = handlers.get(event)
+        if (!set) { set = new Set(); handlers.set(event, set) }
+        set.add(fn)
+      },
+      off(event, fn) { handlers.get(event)?.delete(fn) },
+    }
+    const base = new DuskWallet({ provider, autoRefresh: false, rememberLastUsedProvider: false })
+    vi.spyOn(base, 'refresh').mockImplementation(async () => {
+      mixedCalls++
+      if (mixedCalls % 2 === 1) {
+        throw Object.assign(new Error('Wallet network changed during refresh'), { data: { reason: 'network_changed' } })
+      }
+      emit('chainChanged', `dusk:${mixedCalls}`)
+      return base.state
+    })
+    const mixedSession = createWalletSession(base)
+    try {
+      await expect(mixedSession.refresh()).rejects.toThrow('Wallet network changed during refresh')
+      expect(mixedCalls).toBe(9)
+    } finally {
+      mixedSession.destroy()
+    }
   })
 })
 
 describe('web wallet user-facing error mapping through userFacingTxMessage', () => {
-  it('preserves all popup error messages without rewriting blocked into locked or cancelled into rejected', () => {
+  it('preserves all popup error messages for both failed and rejected statuses', () => {
     expect(isWalletLockedMessage(POPUP_BLOCKED_MESSAGE)).toBe(false)
-    const cases: Array<[string, string]> = [
-      ['outcome_unknown', OUTCOME_UNKNOWN_MESSAGE],
-      ['popup_blocked_cancelled', POPUP_BLOCKED_CANCELLED_MESSAGE],
-      ['popup_blocked', POPUP_BLOCKED_MESSAGE],
-      ['coop_or_popup_closed', POPUP_CLOSED_EARLY_MESSAGE],
-      ['popup_closed', POPUP_CLOSED_EARLY_MESSAGE],
-      ['wallet_closed', POPUP_CLOSED_EARLY_MESSAGE],
-      ['popup_reloaded', POPUP_CLOSED_EARLY_MESSAGE],
-      ['coop_or_handshake_timeout', POPUP_HANDSHAKE_TIMEOUT_MESSAGE],
-      ['request_timeout', POPUP_REQUEST_TIMEOUT_MESSAGE],
+    const cases: Array<[Record<string, unknown>, string, 'failed' | 'rejected']> = [
+      [{ data: { reason: 'outcome_unknown' } }, OUTCOME_UNKNOWN_MESSAGE, 'failed'],
+      [{ code: 4001, data: { reason: 'popup_blocked_cancelled' } }, POPUP_BLOCKED_CANCELLED_MESSAGE, 'rejected'],
+      [{ data: { reason: 'popup_blocked' } }, POPUP_BLOCKED_MESSAGE, 'failed'],
+      [{ data: { reason: 'coop_or_popup_closed' } }, POPUP_CLOSED_EARLY_MESSAGE, 'failed'],
+      [{ code: 4001, data: { reason: 'popup_closed' } }, POPUP_CLOSED_EARLY_MESSAGE, 'rejected'],
+      [{ code: 4001, data: { reason: 'wallet_closed' } }, POPUP_CLOSED_EARLY_MESSAGE, 'rejected'],
+      [{ data: { reason: 'popup_reloaded' } }, POPUP_CLOSED_EARLY_MESSAGE, 'failed'],
+      [{ data: { reason: 'coop_or_handshake_timeout' } }, POPUP_HANDSHAKE_TIMEOUT_MESSAGE, 'failed'],
+      [{ data: { reason: 'request_timeout' } }, POPUP_REQUEST_TIMEOUT_MESSAGE, 'failed'],
+      [{ data: { reason: 'opener_unreachable' } }, POPUP_OPENER_UNREACHABLE_MESSAGE, 'failed'],
+      [{ code: -32002 }, POPUP_REQUEST_PENDING_MESSAGE, 'failed'],
     ]
-    for (const [reason, expected] of cases) {
-      const formatted = userFacingErrorMessage(Object.assign(new Error(reason), { data: { reason } }))
+    for (const [props, expected, status] of cases) {
+      const formatted = userFacingErrorMessage(Object.assign(new Error('raw popup error'), props))
       expect(formatted).toBe(expected)
       const txShown = userFacingTxMessage({
-        status: 'failed',
+        status,
         context: { title: 'northstar.dusk', description: '', fields: [] },
         message: formatted,
       })
       expect(txShown).toBe(expected)
+      if (status === 'rejected') {
+        expect(txStatusCopy(status, formatted)).toBe('Request cancelled')
+      }
     }
+    expect(txStatusCopy('rejected', 'User rejected the request')).toBe('Approval rejected')
+    expect(userFacingTxMessage({
+      status: 'rejected',
+      context: { title: 'northstar.dusk', description: '', fields: [] },
+      message: 'User rejected the request',
+    })).toBe('The wallet request was rejected.')
   })
 })

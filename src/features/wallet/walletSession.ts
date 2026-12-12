@@ -51,12 +51,15 @@ export function createWalletSession(
         const started = generation
         try {
           const refreshed = await wallet.refresh()
-          raceRetries = 0
           if (started === generation && !destroyed) {
+            raceRetries = 0
             current = refreshed
             clearClaimOwner()
             if (!explicitlyDisconnected) rememberClaimOwner(current)
             publish()
+          } else if (queuedRefresh && !destroyed) {
+            if (raceRetries >= MAX_REFRESH_RACE_RETRIES) break
+            raceRetries++
           }
         } catch (error) {
           if (!isConnectRefreshRace(error) || raceRetries >= MAX_REFRESH_RACE_RETRIES) throw error

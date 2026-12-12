@@ -1,5 +1,5 @@
 import { captureWalletSession } from '../features/wallet/captureWalletSession'
-import { DuskWalletUserRejectedError } from '@dusk/connect'
+import { DuskWalletUserRejectedError, ERROR_CODES } from '@dusk/connect'
 import { WriteBalanceError } from '@duskdomains/sdk'
 import { WalletSessionChangedError } from '../features/wallet/sessionWriteWallet'
 import { ConfirmationPause, readTransactionReceipt, waitForConfirmation, type ConfirmationState, type PendingConfirmation } from './confirmationRead'
@@ -113,9 +113,12 @@ export function useDuskDomainWriter({
         try {
           return await liveDuskDomainsApp.writeContract(params)
         } catch (error) {
-          // Transport failures can hide a broadcast; a local refusal, wallet rejection, or explicit
-          // pre-dispatch popup failure cannot. Keep outcome_unknown / request_timeout as potentially sent.
-          const reason = (error as { data?: { reason?: unknown } } | null)?.data?.reason
+          // Transport failures can hide a broadcast; a local refusal, wallet rejection, explicit
+          // pre-dispatch popup failure, or wallet-proven `data.sent === false` cannot. Keep
+          // outcome_unknown / request_timeout and untagged failures as potentially sent.
+          const data = (error as { data?: { reason?: unknown; sent?: unknown } } | null)?.data
+          const reason = data?.reason
+          const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined
           const preDispatchPopupFailure =
             reason === 'popup_blocked'
             || reason === 'popup_blocked_cancelled'
@@ -124,11 +127,14 @@ export function useDuskDomainWriter({
             || reason === 'popup_closed'
             || reason === 'wallet_closed'
             || reason === 'popup_reloaded'
+            || reason === 'opener_unreachable'
           walletRejected = error instanceof DuskWalletUserRejectedError
             || error instanceof WriteBalanceError
             || error instanceof WalletSessionChangedError
             || preDispatchPopupFailure
-            || (typeof error === 'object' && error !== null && 'code' in error && error.code === 4001)
+            || data?.sent === false
+            || code === ERROR_CODES.USER_REJECTED
+            || code === ERROR_CODES.REQUEST_PENDING
           throw error
         }
       },

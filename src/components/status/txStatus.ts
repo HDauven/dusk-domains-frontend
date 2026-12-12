@@ -1,5 +1,6 @@
 import type { DuskDomainTxState } from '../../names/internal'
 import {
+  isPopupUserMessage,
   isReadOnlyWalletMessage,
   isPendingCommitmentLimitMessage,
   isRevealTooEarlyMessage,
@@ -17,6 +18,7 @@ export function txStatusCopy(status: DuskDomainTxState['status'] | undefined, me
   if (status === 'failed' && isRevealTooEarlyMessage(message)) return 'Still waiting'
   if (isPendingCommitmentLimitMessage(message)) return 'Reservation limit reached'
   if (status === 'failed') return 'Transaction failed'
+  if (status === 'rejected' && isPopupUserMessage(message)) return 'Request cancelled'
   if (status === 'rejected') return 'Approval rejected'
   if (status === 'timeout') return 'Transaction timed out'
   return 'Complete registration'
@@ -25,6 +27,7 @@ export function txStatusCopy(status: DuskDomainTxState['status'] | undefined, me
 export function userFacingTxMessage(state: DuskDomainTxState) {
   const message = state.message?.trim() ?? ''
   if (!message) return ''
+  if (isPopupUserMessage(message)) return message
   if (isPendingCommitmentLimitMessage(message)) return userFacingMessageFromText(message)
   if (isReadOnlyWalletMessage(message)) {
     return 'This wallet can preview domains but cannot submit transactions.'

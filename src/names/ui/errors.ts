@@ -41,9 +41,11 @@ export const UNVERIFIED_CONTRACT_MESSAGE = 'This site couldn’t verify a Dusk D
 export const OUTCOME_UNKNOWN_MESSAGE = 'Dusk Wallet closed after starting this transaction. Check your wallet activity before trying again.'
 export const POPUP_BLOCKED_CANCELLED_MESSAGE = 'Cancelled. Dusk Wallet wasn’t opened.'
 export const POPUP_BLOCKED_MESSAGE = 'Your browser blocked the Dusk Wallet window. Allow popups for this site and try again.'
-export const POPUP_CLOSED_EARLY_MESSAGE = 'Dusk Wallet closed before the request started. Try again.'
+export const POPUP_CLOSED_EARLY_MESSAGE = 'Dusk Wallet closed before the request finished. Try again.'
 export const POPUP_HANDSHAKE_TIMEOUT_MESSAGE = 'Dusk Wallet did not respond. Check your connection or popup settings and try again.'
 export const POPUP_REQUEST_TIMEOUT_MESSAGE = 'Dusk Wallet timed out waiting for a response. Check your wallet activity before trying again.'
+export const POPUP_OPENER_UNREACHABLE_MESSAGE = 'Dusk Wallet could not reach this page. Nothing was sent. Try again.'
+export const POPUP_REQUEST_PENDING_MESSAGE = 'Another Dusk Wallet request is already open. Finish or close it, then try again.'
 
 const POPUP_USER_MESSAGES = new Set([
   OUTCOME_UNKNOWN_MESSAGE,
@@ -52,18 +54,27 @@ const POPUP_USER_MESSAGES = new Set([
   POPUP_CLOSED_EARLY_MESSAGE,
   POPUP_HANDSHAKE_TIMEOUT_MESSAGE,
   POPUP_REQUEST_TIMEOUT_MESSAGE,
+  POPUP_OPENER_UNREACHABLE_MESSAGE,
+  POPUP_REQUEST_PENDING_MESSAGE,
 ])
+
+export function isPopupUserMessage(message: string | undefined): boolean {
+  return POPUP_USER_MESSAGES.has(String(message ?? '').trim())
+}
 
 export function userFacingErrorMessage(error: unknown, fallback: string = defaultErrorMessage, context: ErrorContext = {}): string {
   if (error instanceof Error && error.name === 'UnverifiedQuoteError') return QUOTE_AGAIN_MESSAGE
   if (error instanceof Error && error.name === 'UnverifiedContractError') return UNVERIFIED_CONTRACT_MESSAGE
   const reason = (error as { data?: { reason?: unknown } } | null)?.data?.reason
+  const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined
   if (reason === 'outcome_unknown') return OUTCOME_UNKNOWN_MESSAGE
   if (reason === 'popup_blocked_cancelled') return POPUP_BLOCKED_CANCELLED_MESSAGE
   if (reason === 'popup_blocked') return POPUP_BLOCKED_MESSAGE
   if (reason === 'coop_or_popup_closed' || reason === 'popup_closed' || reason === 'wallet_closed' || reason === 'popup_reloaded') return POPUP_CLOSED_EARLY_MESSAGE
   if (reason === 'coop_or_handshake_timeout') return POPUP_HANDSHAKE_TIMEOUT_MESSAGE
   if (reason === 'request_timeout') return POPUP_REQUEST_TIMEOUT_MESSAGE
+  if (reason === 'opener_unreachable') return POPUP_OPENER_UNREACHABLE_MESSAGE
+  if (code === -32002) return POPUP_REQUEST_PENDING_MESSAGE
   return userFacingMessageFromText(error instanceof Error ? error.message : String(error), fallback, context)
 }
 

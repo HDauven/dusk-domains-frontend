@@ -1,12 +1,21 @@
 // @vitest-environment happy-dom
 import { act, createElement, StrictMode, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
-import type { DuskWalletState } from '@dusk/connect'
+import {
+  DUSK_ANNOUNCE_PROVIDER_EVENT,
+  DUSK_REQUEST_PROVIDER_EVENT,
+  DUSK_SELECTED_PROVIDER_STORAGE_KEY,
+  type DuskProvider,
+  type DuskWalletState,
+} from '@dusk/connect'
 import { POPUP_PROTOCOL_ID, POPUP_PROTOCOL_VERSION } from '@dusk/connect/popup'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { AppShell } from '../../app/AppShell'
 import { useAppRuntime } from '../../app/useAppRuntime'
+import { useDuskDomainsAppModel } from '../../app/useDuskDomainsAppModel'
 import { useDuskDomainWriter } from '../../app/useDuskDomainWriter'
-import { PopupBlockedDialog } from '../../components/wallet/WalletDialog'
+import { userFacingTxMessage } from '../../components/status/txStatus'
+import { POPUP_BLOCKED_CANCELLED_MESSAGE, POPUP_CLOSED_EARLY_MESSAGE } from '../../names/ui/errors'
 import { useDuskWalletSession } from './useDuskWalletSession'
 
 const VALID_ACCOUNT = '22xN6hPNXDVcYor5kQHJ8iuXZ1d2h3TPy9aKKaEA6LkWdxcA4rgJKy8VQoGCdsTU4i4njGBKadwarwdyqNCRuZm6sX1zFbjkq2CtZTgPV2JwSW6f815dkwA3o3J41PikytS2'
@@ -15,6 +24,7 @@ const VALID_ACCOUNT = '22xN6hPNXDVcYor5kQHJ8iuXZ1d2h3TPy9aKKaEA6LkWdxcA4rgJKy8VQ
 
 afterEach(() => {
   vi.restoreAllMocks()
+  window.localStorage?.clear()
   document.body.innerHTML = ''
 })
 
@@ -106,13 +116,30 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
       useEffect(() => {
         latestSession = session
       })
-      return runtime.blockedPopup
-        ? createElement(PopupBlockedDialog, {
-            open: true,
-            onOpen: runtime.blockedPopup.open,
-            onCancel: runtime.blockedPopup.cancel,
-          })
-        : null
+      return createElement(
+        AppShell,
+        {
+          launchLinks: { support: null, abuse: null, security: null, status: null },
+          network: { label: 'Testnet', tone: 'testnet' },
+          runtimeNotice: null,
+          skyNames: [],
+          navigation: {
+            mainView: 'search',
+            onMainViewChange: () => {},
+            onOpenName: () => {},
+            onSearchHome: () => {},
+            pendingReservationCount: 0,
+            searching: false,
+          },
+          wallet: {
+            blockedPopup: runtime.blockedPopup,
+            onOpenWallet: () => void session.handleOpenWalletConnection(),
+            walletState: session.walletState,
+            walletStatus: session.walletState.authorized ? 'connected' : 'disconnected',
+          },
+          children: null,
+        },
+      )
     }
 
     const host = document.createElement('div')
@@ -168,6 +195,204 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
       })
     }
     expect(messageListeners.size).toBe(0)
+  })
+
+  it('clears the PopupBlockedDialog when the provider aborts onPopupBlocked (timeout or destroy)', async () => {
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }))
+
+    let latestRuntime!: ReturnType<typeof useAppRuntime>
+    let latestSession!: ReturnType<typeof useDuskWalletSession>
+    const env = {
+      VITE_DUSK_DOMAINS_CHAIN_ID: 'dusk:2',
+      VITE_DUSK_DOMAINS_NODE_URL: 'https://testnet.nodes.dusk.network',
+      VITE_DUSK_DOMAINS_WEB_WALLET_CONNECT_URL: 'https://apps.testnet.dusk.network/wallet/connect.html',
+    }
+    function Harness() {
+      const runtime = useAppRuntime(env)
+      const session = useDuskWalletSession(runtime.connectKit, runtime.connectOptions, 'dusk:2', '')
+      useEffect(() => {
+        latestRuntime = runtime
+        latestSession = session
+      })
+      return null
+    }
+
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(createElement(Harness))
+        await flushTimers()
+      })
+      let connectPromise!: Promise<void>
+      await act(async () => {
+        connectPromise = latestSession.handleOpenWalletConnection()
+      })
+      const deadline = Date.now() + 4000
+      while (!latestRuntime.blockedPopup && Date.now() < deadline) {
+        await act(async () => {
+          await new Promise<void>((resolve) => setTimeout(resolve, 40))
+        })
+      }
+      expect(latestRuntime.blockedPopup).not.toBeNull()
+
+      // Destroying the wallet aborts ctx.signal and must clear blockedPopup state via the abort listener.
+      await act(async () => {
+        latestRuntime.connectKit.destroy()
+        await connectPromise
+        await flushTimers()
+      })
+      expect(latestRuntime.blockedPopup).toBeNull()
+    } finally {
+      await act(async () => {
+        root.unmount()
+        await flushTimers()
+      })
+    }
+  })
+
+  it('ignores stale saved provider UUIDs so a single extension or fallback still auto-selects after upgrade', async () => {
+    window.localStorage.setItem(DUSK_SELECTED_PROVIDER_STORAGE_KEY, 'obsolete-020-uuid')
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }))
+
+    const extUuid = '11111111-1111-4111-8111-111111111111'
+    const extProvider = {
+      isDusk: true,
+      isAuthorized: false,
+      request: vi.fn(async ({ method }: { method: string }) => {
+        if (method === 'dusk_chainId') return 'dusk:2'
+        if (method === 'dusk_profiles') return []
+        return null
+      }) as DuskProvider['request'],
+      on() {},
+      off() {},
+    } as unknown as DuskProvider
+    const announce = () => {
+      window.dispatchEvent(new CustomEvent(DUSK_ANNOUNCE_PROVIDER_EVENT, {
+        detail: {
+          info: { uuid: extUuid, name: 'Dusk Wallet', rdns: 'network.dusk.wallet', icon: '' },
+          provider: extProvider,
+        },
+      }))
+    }
+    window.addEventListener(DUSK_REQUEST_PROVIDER_EVENT, announce)
+
+    let latestRuntime!: ReturnType<typeof useAppRuntime>
+    const env = {
+      VITE_DUSK_DOMAINS_CHAIN_ID: 'dusk:2',
+      VITE_DUSK_DOMAINS_NODE_URL: 'https://testnet.nodes.dusk.network',
+      VITE_DUSK_DOMAINS_WEB_WALLET_CONNECT_URL: 'https://apps.testnet.dusk.network/wallet/connect.html',
+    }
+    function Harness() {
+      const runtime = useAppRuntime(env)
+      useDuskWalletSession(runtime.connectKit, runtime.connectOptions, 'dusk:2', '')
+      useEffect(() => { latestRuntime = runtime })
+      return null
+    }
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(createElement(Harness))
+        await flushTimers()
+      })
+      await act(async () => {
+        await latestRuntime.wallet.ready()
+        await flushTimers()
+      })
+      expect(latestRuntime.wallet.state.providerId).toBe(extUuid)
+    } finally {
+      window.removeEventListener(DUSK_REQUEST_PROVIDER_EVENT, announce)
+      await act(async () => {
+        root.unmount()
+        await flushTimers()
+      })
+    }
+
+    // With no extension announced and a stale saved provider ID, the web wallet fallback still auto-selects.
+    const host2 = document.createElement('div')
+    document.body.appendChild(host2)
+    const root2 = createRoot(host2)
+    try {
+      await act(async () => {
+        root2.render(createElement(Harness))
+        await flushTimers()
+      })
+      await act(async () => {
+        await latestRuntime.wallet.ready()
+        await flushTimers()
+      })
+      expect(latestRuntime.wallet.state.providerInfo?.rdns).toBe('network.dusk.web-wallet')
+    } finally {
+      await act(async () => {
+        root2.unmount()
+        await flushTimers()
+      })
+    }
+  })
+
+  it('maps wallet disconnect errors through userFacingErrorMessage in useDuskDomainsAppModel', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }))
+    const extProvider = {
+      isDusk: true,
+      isAuthorized: true,
+      request: vi.fn(async ({ method }: { method: string }) => {
+        if (method === 'dusk_chainId') return 'dusk:2'
+        if (method === 'dusk_profiles') return [{ account: VALID_ACCOUNT, profileId: 'primary' }]
+        if (method === 'dusk_disconnect') {
+          throw Object.assign(new Error('raw disconnect failure'), { code: 4001, data: { reason: 'popup_blocked_cancelled' } })
+        }
+        return null
+      }) as DuskProvider['request'],
+      on() {},
+      off() {},
+    } as unknown as DuskProvider
+    const announce = () => {
+      window.dispatchEvent(new CustomEvent(DUSK_ANNOUNCE_PROVIDER_EVENT, {
+        detail: {
+          info: { uuid: '22222222-2222-4222-8222-222222222222', name: 'Dusk Wallet', rdns: 'network.dusk.wallet', icon: '' },
+          provider: extProvider,
+        },
+      }))
+    }
+    window.addEventListener(DUSK_REQUEST_PROVIDER_EVENT, announce)
+
+    let model!: ReturnType<typeof useDuskDomainsAppModel>
+    function Probe() {
+      model = useDuskDomainsAppModel()
+      return null
+    }
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(createElement(Probe))
+        await flushTimers()
+      })
+      const deadline = Date.now() + 4000
+      while (model.shellProps.wallet.walletStatus !== 'connected' && Date.now() < deadline) {
+        await act(async () => {
+          await new Promise<void>((resolve) => setTimeout(resolve, 40))
+        })
+      }
+      expect(model.shellProps.wallet.walletStatus).toBe('connected')
+
+      await act(async () => {
+        model.shellProps.wallet.walletDialog.onDisconnect()
+        await flushTimers()
+      })
+      expect(model.shellProps.wallet.walletDialog.error).toBe(POPUP_BLOCKED_CANCELLED_MESSAGE)
+    } finally {
+      window.removeEventListener(DUSK_REQUEST_PROVIDER_EVENT, announce)
+      await act(async () => {
+        root.unmount()
+        await flushTimers()
+      })
+    }
   })
 
   it('registers zero fallback providers or window listeners when VITE_DUSK_DOMAINS_WEB_WALLET_CONNECT_URL is unset', async () => {
@@ -294,16 +519,19 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
 
 describe('useDuskDomainWriter pre-dispatch vs outcome_unknown onNotBroadcast handling', () => {
   it.each([
-    ['popup_blocked_cancelled', 4001, 1],
-    ['popup_blocked', 4900, 1],
-    ['coop_or_popup_closed', 4900, 1],
-    ['coop_or_handshake_timeout', 4900, 1],
-    ['popup_closed', 4900, 1],
-    ['wallet_closed', 4900, 1],
-    ['popup_reloaded', 4900, 1],
-    ['outcome_unknown', 4900, 0],
-    ['request_timeout', 4900, 0],
-  ])('for reason %s (code %i), invokes onNotBroadcast %i time(s)', async (reason, code, expectedCalls) => {
+    ['popup_blocked_cancelled', 4001, 1, { reason: 'popup_blocked_cancelled' }, POPUP_BLOCKED_CANCELLED_MESSAGE],
+    ['popup_blocked', 4900, 1, { reason: 'popup_blocked' }, null],
+    ['coop_or_popup_closed', 4900, 1, { reason: 'coop_or_popup_closed' }, null],
+    ['coop_or_handshake_timeout', 4900, 1, { reason: 'coop_or_handshake_timeout' }, null],
+    ['popup_closed', 4001, 1, { reason: 'popup_closed' }, POPUP_CLOSED_EARLY_MESSAGE],
+    ['wallet_closed', 4001, 1, { reason: 'wallet_closed' }, POPUP_CLOSED_EARLY_MESSAGE],
+    ['popup_reloaded', 4900, 1, { reason: 'popup_reloaded' }, null],
+    ['opener_unreachable', 4900, 1, { reason: 'opener_unreachable' }, null],
+    ['explicit sent:false', -32603, 1, { sent: false }, null],
+    ['REQUEST_PENDING', -32002, 1, undefined, null],
+    ['outcome_unknown', 4900, 0, { reason: 'outcome_unknown' }, null],
+    ['request_timeout', 4900, 0, { reason: 'request_timeout' }, null],
+  ])('for %s (code %i), invokes onNotBroadcast %i time(s) and preserves popup tx message', async (label, code, expectedCalls, data, expectedRejectedMessage) => {
     const wallet = {
       state: {
         installed: true,
@@ -342,7 +570,7 @@ describe('useDuskDomainWriter pre-dispatch vs outcome_unknown onNotBroadcast han
         display: { action: 'commit', arguments: '', depositLux: '0', maximumGasCostLux: '5000000' },
       })),
       writeContract: vi.fn(async () => {
-        throw Object.assign(new Error(reason), { code, data: { reason } })
+        throw Object.assign(new Error(label), { code, ...(data ? { data } : {}) })
       }),
     }
 
@@ -367,8 +595,9 @@ describe('useDuskDomainWriter pre-dispatch vs outcome_unknown onNotBroadcast han
     })
 
     const onNotBroadcast = vi.fn()
+    let outcome!: Awaited<ReturnType<typeof writer>>
     await act(async () => {
-      await writer(
+      outcome = await writer(
         'northstar.dusk',
         { contract: 'store', functionName: 'commit', args: [] } as never,
         { onNotBroadcast },
@@ -376,6 +605,10 @@ describe('useDuskDomainWriter pre-dispatch vs outcome_unknown onNotBroadcast han
     })
 
     expect(onNotBroadcast).toHaveBeenCalledTimes(expectedCalls)
+    if (expectedRejectedMessage) {
+      expect(outcome.status).toBe('rejected')
+      expect(userFacingTxMessage(outcome)).toBe(expectedRejectedMessage)
+    }
 
     await act(async () => {
       root.unmount()

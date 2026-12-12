@@ -70,6 +70,9 @@ export function useAppRuntime(env: DuskDomainsRuntimeEnv) {
     return {
       baseWallet: new DuskWallet({
         autoRefresh: false,
+        // Dusk Domains has no multi-provider picker UI; avoid letting a stale saved provider ID
+        // block auto-selecting a single extension or the web wallet fallback after upgrades.
+        rememberLastUsedProvider: false,
         ...(fallbackProvider ? { fallbackProvider } : {}),
       }),
       fallbackLifecycle: fallbackProvider
