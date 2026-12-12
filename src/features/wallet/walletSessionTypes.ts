@@ -3,6 +3,7 @@ import type { DuskConnectOptions, DuskProfile, DuskWalletState, SwitchChainParam
 export type DuskWalletLike = {
   state: DuskWalletState & { explicitlyDisconnected?: boolean; generation?: number }
   connect?: (options?: DuskConnectOptions) => Promise<DuskProfile[]>
+  disconnect?: () => Promise<unknown>
   requestShieldedAddress?: (params?: { account?: string; reason?: string; label?: string }) => Promise<string>
   switchChain?: (params: SwitchChainParams) => Promise<unknown>
   ready: () => Promise<unknown>

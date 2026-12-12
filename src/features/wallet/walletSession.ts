@@ -111,8 +111,8 @@ export function createWalletSession(
       events.forEach(event => provider?.on?.(event, eventHandlers.get(event)!))
       onProviderEvent()
     }
-    const { installed, availableProviders, providerId, providerInfo } = wallet.state
-    current = { ...current, installed, availableProviders, providerId, providerInfo }
+    const { installed, availableProviders, providerId, providerInfo, preferredProviderMissing } = wallet.state
+    current = { ...current, installed, availableProviders, providerId, providerInfo, preferredProviderMissing }
     publish()
   })
   const readForSession = async <T>(read: () => Promise<T>) => {

@@ -27,6 +27,7 @@ export function WalletDialog({
   status,
   address,
   choices = [],
+  preferredMissing,
   onClose,
   onConnect,
   onSelectProvider,
@@ -39,6 +40,7 @@ export function WalletDialog({
   status: WalletConnectionStatus
   address: string
   choices?: DuskProviderInfo[]
+  preferredMissing?: boolean
   onClose: () => void
   onConnect: () => void
   onSelectProvider?: (providerId: string) => void
@@ -54,11 +56,12 @@ export function WalletDialog({
       countsByTransport.set(effectiveTransport, (countsByTransport.get(effectiveTransport) ?? 0) + 1)
     }
   }
+  const previousMissing = preferredMissing ?? choices.length === 1
   const heading = connected ? 'Your wallet' : showChooser ? 'Choose a wallet' : walletActionLabel(status)
   const subtitle = busy
     ? 'Continue in Dusk Wallet.'
     : showChooser
-      ? (choices.length === 1 ? 'Your previous wallet isn’t available. Choose a wallet to continue.' : 'Choose how to connect to Dusk Domains.')
+      ? (previousMissing ? 'Your previous wallet isn’t available. Choose a wallet to continue.' : 'Choose how to connect to Dusk Domains.')
       : status === 'wrong-network'
         ? 'Switch your wallet to this app’s network.'
         : status === 'locked'

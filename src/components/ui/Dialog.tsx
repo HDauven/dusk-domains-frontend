@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 
 export function Dialog({ open, onClose, labelledBy, children, className = '', loading = false }: {
   open: boolean
@@ -9,6 +9,7 @@ export function Dialog({ open, onClose, labelledBy, children, className = '', lo
   loading?: boolean
 }) {
   const ref = useRef<HTMLDialogElement>(null)
+  const wasLoading = useRef(loading)
   useLayoutEffect(() => {
     if (!open) return
     const dialog = ref.current
@@ -19,6 +20,16 @@ export function Dialog({ open, onClose, labelledBy, children, className = '', lo
       if (previousFocus instanceof HTMLElement) previousFocus.focus()
     }
   }, [open])
+
+  useEffect(() => {
+    const finishedLoading = wasLoading.current && !loading
+    wasLoading.current = loading
+    if (!open || !finishedLoading) return
+    const dialog = ref.current
+    if (!dialog || (document.activeElement && dialog.contains(document.activeElement))) return
+    const firstEnabled = dialog.querySelector<HTMLElement>('button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]')
+    ;(firstEnabled ?? dialog).focus()
+  }, [open, loading])
 
   return open ? (
     <dialog ref={ref} tabIndex={-1} className={`dialog ${className}`} aria-labelledby={labelledBy} aria-busy={loading || undefined}

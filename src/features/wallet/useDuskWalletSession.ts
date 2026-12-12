@@ -127,6 +127,25 @@ export function useDuskWalletSession(
     await runWalletConnectionAction({ gesturePrepared, providerId })
   }, [runWalletConnectionAction, wallet])
 
+  const handleDisconnectWallet = useCallback(async () => {
+    if (busy.current || !wallet.disconnect) return
+    wallet.prepareGesture?.()
+    busy.current = true
+    setWalletBusy(true)
+    setWalletError('')
+    let disconnected = false
+    try {
+      await wallet.disconnect()
+      disconnected = true
+    } catch (error) {
+      setWalletError(userFacingErrorMessage(error, 'Could not disconnect. Try again.'))
+    } finally {
+      busy.current = false
+      setWalletBusy(false)
+      if (disconnected) connectKit.close?.()
+    }
+  }, [connectKit, wallet])
+
   const handleRefreshWalletProviders = useCallback(async () => {
     setWalletDiscoveryRefreshing(true)
     setWalletError('')
@@ -143,6 +162,7 @@ export function useDuskWalletSession(
 
   return {
     walletBusy,
+    handleDisconnectWallet,
     handleOpenWalletConnection,
     handleRefreshWalletProviders,
     handleSelectWalletProvider,

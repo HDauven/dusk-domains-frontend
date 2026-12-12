@@ -211,3 +211,28 @@ it('completes a prepared single-provider gesture instead of orphaning it if a la
   expect(result).toEqual({ openModal: false })
   expect(connect).toHaveBeenCalledOnce()
 })
+
+it('still opens the chooser when gesturePrepared is true but no providerId is selected', async () => {
+  const connect = vi.fn()
+  const wallet = walletLike({
+    connect,
+    state: {
+      ...walletLike().state,
+      availableProviders: [
+        { icon: '', name: 'Dusk Wallet', rdns: 'network.dusk.wallet', transport: 'extension', uuid: 'ext-1' },
+      ],
+      providerId: null,
+    },
+  })
+
+  const result = await performWalletConnectionAction({
+    expectedChainId: 'dusk:2',
+    gesturePrepared: true,
+    refreshWalletConnectionState: async () => 'disconnected',
+    refreshWalletSessionState: vi.fn(),
+    wallet,
+  })
+
+  expect(result).toEqual({ openModal: true })
+  expect(connect).not.toHaveBeenCalled()
+})

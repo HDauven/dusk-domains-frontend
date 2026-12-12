@@ -1,5 +1,5 @@
 import { useAutoRefresh } from './useAutoRefresh'
-import { userFacingErrorMessage, type DuskDomainsRuntimeConfig } from '../names/internal'
+import { type DuskDomainsRuntimeConfig } from '../names/internal'
 import type { AppMainView } from './AppTypes'
 import type { NetworkBadge } from './TopBar'
 import { otherNetwork } from './otherNetwork'
@@ -105,10 +105,11 @@ export function useDuskDomainsAppModel() {
           status: walletSetupState,
           address: selectedAddress,
           choices: walletRuntime.walletChoices,
+          preferredMissing: walletRuntime.walletPreferredMissing,
           onClose: appRuntime.connectKit.close,
           onConnect: () => void handleOpenWalletConnection(),
           onSelectProvider: (providerId: string) => void walletRuntime.handleSelectWalletProvider(providerId),
-          onDisconnect: () => { void appRuntime.wallet.disconnect().then(appRuntime.connectKit.close).catch(error => walletRuntime.setWalletError(userFacingErrorMessage(error, 'Could not disconnect. Try again.'))) },
+          onDisconnect: () => void walletRuntime.handleDisconnectWallet(),
           onReferrals: () => { appRuntime.connectKit.close(); openView('referrals') },
         },
       },

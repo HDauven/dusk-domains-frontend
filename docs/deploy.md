@@ -50,9 +50,12 @@ contract it goes to, such as a name's store, against the directory.
 block explorer: `https://explorer.dusk.network` on mainnet and
 `https://apps.testnet.dusk.network/explorer` on testnet. Leave it empty to hide the links.
 
-`VITE_DUSK_DOMAINS_WEB_WALLET_CONNECT_URL` enables the standalone Dusk Web Wallet popup fallback
-when no browser extension is installed (`https://apps.dusk.network/wallet/connect.html` on mainnet,
-`https://apps.testnet.dusk.network/wallet/connect.html` on testnet). Leave it empty until the hosted
+`VITE_DUSK_DOMAINS_WEB_WALLET_CONNECT_URL` registers the standalone Dusk Web Wallet popup as a
+first-class wallet provider (`https://apps.dusk.network/wallet/connect.html` on mainnet,
+`https://apps.testnet.dusk.network/wallet/connect.html` on testnet): returning authorized browser
+extensions still reconnect automatically, while disconnected users with both an extension and Dusk
+Web Wallet can pick either from the wallet dialog (and users without an extension get 1-click Web
+Wallet). Leave it empty until the hosted
 `/wallet/connect.html` page actually ships and loads `connect.js` — an HTTP `200` check alone is not
 sufficient because the wallet SPA returns `200` with its main HTML page for unknown paths. Validation
 refuses non-HTTPS URLs, root paths, query strings, fragments, same-origin URLs, mainnet/testnet host
