@@ -90,19 +90,12 @@ describe('wallet connection action', () => {
 function walletLike(overrides = {}) {
   return {
     state: {
-      accounts: [],
-      authorized: false,
-      availableProviders: [],
       capabilities: null,
-      chainId: null,
-      installed: true,
-      lastUpdated: 0,
-      node: null,
-      profiles: [],
-      providerId: null,
-      providerInfo: null,
-      selectedAddress: null,
-      selectedProfile: null,
+      preferredProviderMissing: false,
+      providers: [],
+      ready: true,
+      selectedProvider: null,
+      session: { status: 'disconnected' as const },
     },
     discoverProviders: vi.fn(),
     ready: vi.fn(),
@@ -131,15 +124,14 @@ it('does not accept a refreshed old profile after rejected approval', async () =
   })).rejects.toThrow('User rejected')
 })
 
-it('selects an explicit providerId directly and switches chain if needed without re-running discovery', async () => {
+it('connects an explicit providerId directly and switches chain if needed without re-running discovery', async () => {
   const order: string[] = []
   const refreshWalletConnectionState = vi.fn(async () => {
     order.push('discover')
     return 'disconnected'
   })
-  const selectProvider = vi.fn(async (id: string) => { order.push(`select:${id}`) })
-  const connect = vi.fn(async () => {
-    order.push('connect')
+  const connect = vi.fn(async (opts?: { providerId?: string; reason?: string }) => {
+    order.push(`connect:${opts?.providerId ?? ''}`)
     return [{ profileId: 'primary', account: 'dusk1account' }]
   })
   const switchChain = vi.fn(async () => { order.push('switchChain') })
@@ -153,11 +145,12 @@ it('selects an explicit providerId directly and switches chain if needed without
     providerId: 'web-1',
     refreshWalletConnectionState,
     refreshWalletSessionState,
-    wallet: walletLike({ connect, selectProvider, switchChain }),
+    wallet: walletLike({ connect, switchChain }),
   })
 
   expect(result).toEqual({ openModal: false })
-  expect(order).toEqual(['select:web-1', 'connect', 'switchChain'])
+  expect(order).toEqual(['connect:web-1', 'switchChain'])
+  expect(connect).toHaveBeenCalledWith({ reason: 'Manage public .dusk domains.', providerId: 'web-1' })
   expect(refreshWalletConnectionState).not.toHaveBeenCalled()
 })
 
@@ -167,11 +160,11 @@ it('keeps the modal open for user selection when multiple providers are discover
     connect,
     state: {
       ...walletLike().state,
-      availableProviders: [
-        { icon: '', name: 'Dusk Wallet', rdns: 'network.dusk.wallet', transport: 'extension', uuid: 'ext-1' },
-        { icon: '', name: 'Dusk Web Wallet', rdns: 'network.dusk.web-wallet', transport: 'web', uuid: 'web-1' },
+      providers: [
+        { icon: '', name: 'Dusk Wallet', rdns: 'network.dusk.wallet', transport: 'extension' as const, uuid: 'ext-1' },
+        { icon: '', name: 'Dusk Web Wallet', rdns: 'network.dusk.web-wallet', transport: 'web' as const, uuid: 'web-1' },
       ],
-      providerId: null,
+      selectedProvider: null,
     },
   })
 
@@ -188,15 +181,16 @@ it('keeps the modal open for user selection when multiple providers are discover
 
 it('completes a prepared single-provider gesture instead of orphaning it if a late provider joins during discovery', async () => {
   const connect = vi.fn(async () => [{ profileId: 'primary', account: 'dusk1account' }])
+  const webInfo = { icon: '', name: 'Dusk Web Wallet', rdns: 'network.dusk.web-wallet', transport: 'web' as const, uuid: 'web-1' }
   const wallet = walletLike({
     connect,
     state: {
       ...walletLike().state,
-      availableProviders: [
-        { icon: '', name: 'Dusk Wallet', rdns: 'network.dusk.wallet', transport: 'extension', uuid: 'ext-1' },
-        { icon: '', name: 'Dusk Web Wallet', rdns: 'network.dusk.web-wallet', transport: 'web', uuid: 'web-1' },
+      providers: [
+        { icon: '', name: 'Dusk Wallet', rdns: 'network.dusk.wallet', transport: 'extension' as const, uuid: 'ext-1' },
+        webInfo,
       ],
-      providerId: 'web-1',
+      selectedProvider: webInfo,
     },
   })
 
@@ -212,16 +206,16 @@ it('completes a prepared single-provider gesture instead of orphaning it if a la
   expect(connect).toHaveBeenCalledOnce()
 })
 
-it('still opens the chooser when gesturePrepared is true but no providerId is selected', async () => {
+it('still opens the chooser when gesturePrepared is true but no provider is selected', async () => {
   const connect = vi.fn()
   const wallet = walletLike({
     connect,
     state: {
       ...walletLike().state,
-      availableProviders: [
-        { icon: '', name: 'Dusk Wallet', rdns: 'network.dusk.wallet', transport: 'extension', uuid: 'ext-1' },
+      providers: [
+        { icon: '', name: 'Dusk Wallet', rdns: 'network.dusk.wallet', transport: 'extension' as const, uuid: 'ext-1' },
       ],
-      providerId: null,
+      selectedProvider: null,
     },
   })
 

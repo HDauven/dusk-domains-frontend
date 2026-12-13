@@ -9,7 +9,7 @@ import { OperatorPauseBanner } from './OperatorPauseBanner'
 import { unpaused, type OperatorPause } from './operatorPause'
 import type { DuskDomainsIndexerClient, DuskDomainsRuntimeConfig, DuskWalletState } from '../names/internal'
 import { SkyBackground, type SkyName } from '../components/scene/SkyBackground'
-import type { WalletConnectionStatus } from '../features/wallet/walletStatus'
+import { walletChainIdOf, type WalletConnectionStatus } from '../features/wallet/walletStatus'
 import type { AppMainView, RuntimeNotice as RuntimeNoticeState } from './AppTypes'
 import type { NetworkSites } from './otherNetwork'
 import { RuntimeNotice } from './RuntimeNotice'
@@ -77,7 +77,7 @@ export function AppShell({ networkStatus, pendingConfirmation, pause = unpaused,
         walletStatus={walletStatus}
       />
 
-      {sites ? <WalletNetworkBanner sites={sites} walletChainId={walletState.chainId} walletStatus={walletStatus} onSwitchWallet={onOpenWallet} /> : null}
+      {sites ? <WalletNetworkBanner sites={sites} walletChainId={walletChainIdOf(walletState) || null} walletStatus={walletStatus} onSwitchWallet={onOpenWallet} /> : null}
 
       {networkStatus ? <NetworkStatus readOnly={networkStatus.readOnly} config={networkStatus.config} message={pageShowsReadNotice || runtimeNotice ? null : freshness} /> : null}
 

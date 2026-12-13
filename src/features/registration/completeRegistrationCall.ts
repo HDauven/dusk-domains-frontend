@@ -1,5 +1,5 @@
 import { registrationCommitMatchesSession } from './pendingReservationTypes'
-import { WalletSessionChangedError } from '../wallet/sessionWriteWallet'
+import { WalletSessionChangedError } from '../wallet/walletSession'
 import type { RegistrationQuote } from '@duskdomains/sdk'
 import { safeNumber } from '../../names/numbers'
 import {

@@ -55,11 +55,8 @@ export async function performWalletConnectionAction({
   wallet,
 }: WalletConnectionActionArgs) {
   if (providerId) {
-    if (wallet.selectProvider) {
-      await wallet.selectProvider(providerId)
-    }
     return connectAndEnsureExpectedNetwork({
-      connectOptions,
+      connectOptions: { ...connectOptions, providerId },
       expectedChainId,
       expectedNodeUrl,
       refreshWalletSessionState,
@@ -78,7 +75,7 @@ export async function performWalletConnectionAction({
   if (status === 'wrong-network') throw new Error('Switch your wallet to this app’s network, then try again.')
   if (status === 'connected') return { openModal: true }
   if (status === 'missing' || !wallet.connect) throw new Error('No wallet found. Install or enable Dusk Wallet, then try again.')
-  if ((!gesturePrepared || !wallet.state.providerId) && walletProviderChoices(wallet.state).length > 0) {
+  if ((!gesturePrepared || !wallet.state.selectedProvider) && walletProviderChoices(wallet.state).length > 0) {
     return { openModal: true }
   }
   return connectAndEnsureExpectedNetwork({

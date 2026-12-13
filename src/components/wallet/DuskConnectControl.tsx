@@ -1,6 +1,6 @@
 import { Button } from '../ui/Button'
 import type { DuskWalletState } from '../../names/internal'
-import { walletActionLabel, walletActionTitle, type WalletConnectionStatus } from '../../features/wallet/walletStatus'
+import { walletActionLabel, walletActionTitle, walletProfileOf, type WalletConnectionStatus } from '../../features/wallet/walletStatus'
 import { abbreviate } from '../../utils/format'
 
 export function DuskConnectControl({
@@ -13,7 +13,7 @@ export function DuskConnectControl({
   status: WalletConnectionStatus
 }) {
   const selectedAccount = status === 'connected' || status === 'wrong-network'
-    ? state.selectedAddress ?? state.accounts[0] ?? ''
+    ? walletProfileOf(state)?.account ?? ''
     : ''
   const label = status === 'wrong-network'
     ? walletActionLabel(status)

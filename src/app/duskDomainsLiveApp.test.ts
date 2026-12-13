@@ -195,7 +195,7 @@ async function fixture(chainId = 'dusk:2', client?: sdk.FrozenClient) {
     }),
   }
   const info = { uuid: 'wallet', name: 'Wallet', rdns: 'test.wallet', icon: '' }
-  const base = new DuskWallet({ provider: provider as unknown as DuskProvider, providerInfo: info, autoRefresh: false, rememberLastUsedProvider: false })
+  const base = new DuskWallet({ providers: [{ info, provider: provider as unknown as DuskProvider }], autoRefresh: false, storageKey: null })
   const session = createWalletSession(base)
   cleanups.push(session.destroy)
   const emit = (event: string, value?: unknown) => listeners.get(event)?.forEach(callback => callback(value))

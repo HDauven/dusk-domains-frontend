@@ -4,11 +4,11 @@ export type DuskWalletLike = {
   state: DuskWalletState & { explicitlyDisconnected?: boolean; generation?: number }
   connect?: (options?: DuskConnectOptions) => Promise<DuskProfile[]>
   disconnect?: () => Promise<unknown>
-  requestShieldedAddress?: (params?: { account?: string; reason?: string; label?: string }) => Promise<string>
+  requestShieldedAddress?: (params?: { providerId?: string; keepOpenForFlow?: boolean }) => Promise<string>
   switchChain?: (params: SwitchChainParams) => Promise<unknown>
   ready: () => Promise<unknown>
   refresh: () => Promise<unknown>
-  discoverProviders: (options?: { timeoutMs?: number }) => Promise<unknown>
+  discoverProviders: () => unknown
   selectProvider?: (providerId: string) => Promise<unknown>
   prepareGesture?: (options?: { keepOpenForFlow?: boolean; providerId?: string | null }) => boolean
 }

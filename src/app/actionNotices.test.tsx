@@ -16,7 +16,7 @@ import { unpaused } from './operatorPause'
 import { useDuskDomainWriter } from './useDuskDomainWriter'
 import { createWriteAccess } from './writeAccess'
 
-const wallet = { state: { installed: true, authorized: true, chainId: 'dusk:0', profiles: [{ account: 'owner', profileId: 'primary' }], selectedProfile: { account: 'owner', profileId: 'primary' } } as import('@dusk/connect').DuskWalletState }
+const wallet = { state: { ready: true, providers: [{ uuid: 'p1', name: 'Dusk Wallet', icon: '', rdns: 'network.dusk.wallet', transport: 'extension' }], selectedProvider: { uuid: 'p1', name: 'Dusk Wallet', icon: '', rdns: 'network.dusk.wallet', transport: 'extension' }, preferredProviderMissing: false, capabilities: null, session: { status: 'connected', profile: { account: 'owner', profileId: 'primary' }, profiles: [{ account: 'owner', profileId: 'primary' }], network: { chainId: 'dusk:0' } } } as import('@dusk/connect').DuskWalletState }
 const txId = 'ab'.repeat(32)
 const preflight = { ensureContractAuthorityForLiveWrite: () => true, ensurePublicBalanceForLiveWrite: async () => true }
 const shell = { navigation: { mainView: 'treasury', pendingReservationCount: 0 }, network: { label: 'Local', tone: 'local' }, launchLinks: {}, wallet: { walletState: { accounts: [] }, walletStatus: 'disconnected' }, skyNames: [] } as unknown as ComponentProps<typeof AppShell>

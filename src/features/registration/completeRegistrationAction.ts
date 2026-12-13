@@ -1,5 +1,5 @@
 import type { RegistrationQuote } from '@duskdomains/sdk'
-import { WalletSessionChangedError } from '../wallet/sessionWriteWallet'
+import { WalletSessionChangedError } from '../wallet/walletSession'
 import { premiumDropsSoon } from './premiumTiming'
 import {
   createRegistrationCompletionState,

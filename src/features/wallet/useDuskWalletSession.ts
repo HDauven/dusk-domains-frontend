@@ -35,10 +35,10 @@ export function useDuskWalletSession(
     return walletConnectionStatus(wallet.state, true, expectedChainId, expectedNodeUrl)
   }, [expectedChainId, expectedNodeUrl, wallet])
 
-  const refreshWalletConnectionState = useCallback(async (timeoutMs = 400) => {
+  const refreshWalletConnectionState = useCallback(async () => {
     try {
       await wallet.ready()
-      await wallet.discoverProviders({ timeoutMs })
+      wallet.discoverProviders()
     } finally {
       await refreshWalletSessionState()
     }
@@ -150,7 +150,7 @@ export function useDuskWalletSession(
     setWalletDiscoveryRefreshing(true)
     setWalletError('')
     try {
-      await refreshWalletConnectionState(1500)
+      await refreshWalletConnectionState()
     } catch (error) {
       setWalletError(userFacingErrorMessage(error))
       setWalletState(wallet.state)

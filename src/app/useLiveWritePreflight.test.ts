@@ -8,12 +8,21 @@ describe('live write preflight locked-wallet recovery', () => {
   it('switches a local wallet away from its default 8080 node before reading balance', async () => {
     const calls: string[] = []
     const state = {
-      selectedProfile: { account: 'A', profileId: 'primary' },
-      node: { chainId: 'dusk:0', networkName: 'Localnet', nodeUrl: 'http://127.0.0.1:8080/' },
+      ready: true,
+      providers: [{ uuid: 'p1', name: 'Dusk Wallet', icon: '', rdns: 'network.dusk.wallet', transport: 'extension' }],
+      selectedProvider: { uuid: 'p1', name: 'Dusk Wallet', icon: '', rdns: 'network.dusk.wallet', transport: 'extension' },
+      preferredProviderMissing: false,
+      capabilities: null,
+      session: {
+        status: 'connected',
+        profile: { account: 'A', profileId: 'primary' },
+        profiles: [{ account: 'A', profileId: 'primary' }],
+        network: { chainId: 'dusk:0', networkName: 'Localnet', nodeUrl: 'http://127.0.0.1:8080/' },
+      },
     }
     const switchChain = vi.fn(async ({ nodeUrl }: { nodeUrl: string }) => {
       calls.push(`switch:${nodeUrl}`)
-      state.node.nodeUrl = nodeUrl
+      state.session.network.nodeUrl = nodeUrl
     })
     const getPublicBalance = vi.fn(async () => {
       calls.push('balance')
@@ -243,12 +252,25 @@ describe('live write preflight locked-wallet recovery', () => {
 })
 
 it.each(['refresh', 'approval', 'balance'])('does not resume an A-scoped action when %s changes the profile to B', async change => {
+  const mkState = (account: string) => ({
+    ready: true,
+    providers: [{ uuid: 'p1', name: 'Dusk Wallet', icon: '', rdns: 'network.dusk.wallet', transport: 'extension' }],
+    selectedProvider: { uuid: 'p1', name: 'Dusk Wallet', icon: '', rdns: 'network.dusk.wallet', transport: 'extension' },
+    preferredProviderMissing: false,
+    capabilities: null,
+    session: {
+      status: 'connected',
+      profile: { account, profileId: 'primary' },
+      profiles: [{ account, profileId: 'primary' }],
+      network: { chainId: 'dusk:0' },
+    },
+  })
   const wallet = {
-    state: { selectedProfile: { account: 'A', profileId: 'primary' }, chainId: 'dusk:0' } as never,
-    connect: vi.fn(async () => { wallet.state = { selectedProfile: { account: 'B', profileId: 'primary' }, chainId: 'dusk:0' } as never }),
+    state: mkState('A') as never,
+    connect: vi.fn(async () => { wallet.state = mkState('B') as never }),
     getPublicBalance: vi.fn(async () => {
       if (change !== 'balance') throw new Error('Wallet is locked')
-      wallet.state = { selectedProfile: { account: 'B', profileId: 'primary' }, chainId: 'dusk:0' } as never
+      wallet.state = mkState('B') as never
       return { value: '1200000000' }
     }),
   }
@@ -257,7 +279,7 @@ it.each(['refresh', 'approval', 'balance'])('does not resume an A-scoped action 
     action: 'claiming referral rewards', connectKit: { open: vi.fn() }, liveWritesEnabled: true,
     refreshWalletConnectionState: async () => {
       if (change === 'approval') return 'locked'
-      wallet.state = { selectedProfile: { account: 'B', profileId: 'primary' }, chainId: 'dusk:0' } as never
+      wallet.state = mkState('B') as never
       return 'connected'
     },
     refreshWalletSessionState: async () => 'connected', setError, wallet,

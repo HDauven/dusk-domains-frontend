@@ -19,7 +19,7 @@ import { userFacingTxMessage } from '../../components/status/txStatus'
 import { WalletDialog } from '../../components/wallet/WalletDialog'
 import { POPUP_BLOCKED_CANCELLED_MESSAGE, POPUP_CLOSED_EARLY_MESSAGE } from '../../names/ui/errors'
 import { useDuskWalletSession } from './useDuskWalletSession'
-import { walletConnectionStatus, walletProviderChoices } from './walletStatus'
+import { walletConnectionStatus, walletProfileOf, walletProviderChoices } from './walletStatus'
 
 const VALID_ACCOUNT = '22xN6hPNXDVcYor5kQHJ8iuXZ1d2h3TPy9aKKaEA6LkWdxcA4rgJKy8VQoGCdsTU4i4njGBKadwarwdyqNCRuZm6sX1zFbjkq2CtZTgPV2JwSW6f815dkwA3o3J41PikytS2'
 
@@ -38,14 +38,17 @@ function flushTimers() {
 describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode cleanup', () => {
   it('passes fallbackProvider only when configured, recovers via PopupBlockedDialog, calls prepareGesture, and leaks zero listeners in StrictMode', async () => {
     const messageListeners = new Set<(event: unknown) => void>()
+    const announceListeners = new Set<(event: unknown) => void>()
     const realAdd = window.addEventListener.bind(window)
     const realRemove = window.removeEventListener.bind(window)
     vi.spyOn(window, 'addEventListener').mockImplementation((type, listener, options) => {
       if (type === 'message' && typeof listener === 'function') messageListeners.add(listener as (e: unknown) => void)
+      if (type === DUSK_ANNOUNCE_PROVIDER_EVENT && typeof listener === 'function') announceListeners.add(listener as (e: unknown) => void)
       return realAdd(type, listener, options)
     })
     vi.spyOn(window, 'removeEventListener').mockImplementation((type, listener, options) => {
       if (type === 'message' && typeof listener === 'function') messageListeners.delete(listener as (e: unknown) => void)
+      if (type === DUSK_ANNOUNCE_PROVIDER_EVENT && typeof listener === 'function') announceListeners.delete(listener as (e: unknown) => void)
       return realRemove(type, listener, options)
     })
 
@@ -138,7 +141,7 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
             blockedPopup: runtime.blockedPopup,
             onOpenWallet: () => void session.handleOpenWalletConnection(),
             walletState: session.walletState,
-            walletStatus: session.walletState.authorized ? 'connected' : 'disconnected',
+            walletStatus: session.walletState.session.status === 'connected' ? 'connected' : 'disconnected',
           },
           children: null,
         },
@@ -155,8 +158,9 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
         await flushTimers()
       })
 
-      // StrictMode rendered twice; exactly ONE message listener is active.
-      expect(messageListeners.size).toBe(1)
+      // StrictMode rendered twice; zero message listeners while idle and exactly ONE discovery listener.
+      expect(messageListeners.size).toBe(0)
+      expect(announceListeners.size).toBe(1)
 
       // Clicking immediately during startup discovery awaits ready() and connects rather than saying "No wallet found".
       let connectPromise!: Promise<void>
@@ -183,7 +187,7 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
       })
 
       expect(latestSession.walletError).toBe('')
-      expect(latestSession.walletState.selectedAddress).toBe(VALID_ACCOUNT)
+      expect(walletProfileOf(latestSession.walletState)?.account).toBe(VALID_ACCOUNT)
 
       // Clicking Connect again while already connected does NOT open a popup.
       const opensBeforeConnectedClick = openSpy.mock.calls.length
@@ -198,6 +202,7 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
       })
     }
     expect(messageListeners.size).toBe(0)
+    expect(announceListeners.size).toBe(0)
   })
 
   it('clears the PopupBlockedDialog when the provider aborts onPopupBlocked (timeout or destroy)', async () => {
@@ -270,21 +275,32 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
     const extUuid = '11111111-1111-4111-8111-111111111111'
     let extAuthorized = false
     let extProfiles: Array<{ account: string; profileId: string }> = []
+    const extListeners = new Map<string, Set<(payload?: unknown) => void>>()
+    const emitExt = (event: string, payload?: unknown) => extListeners.get(event)?.forEach((fn) => fn(payload))
     const extProvider = {
       isDusk: true,
       get isAuthorized() { return extAuthorized },
+      get profiles() { return extProfiles },
+      chainId: 'dusk:2',
       request: vi.fn(async ({ method }: { method: string }) => {
         if (method === 'dusk_chainId') return 'dusk:2'
         if (method === 'dusk_profiles') return extProfiles
         if (method === 'dusk_disconnect') {
           extAuthorized = false
           extProfiles = []
+          emitExt('disconnect')
           return true
         }
         return null
       }) as DuskProvider['request'],
-      on() {},
-      off() {},
+      on(event: string, fn: (payload?: unknown) => void) {
+        let set = extListeners.get(event)
+        if (!set) { set = new Set(); extListeners.set(event, set) }
+        set.add(fn)
+      },
+      off(event: string, fn: (payload?: unknown) => void) {
+        extListeners.get(event)?.delete(fn)
+      },
     } as unknown as DuskProvider
     const announce = () => {
       window.dispatchEvent(new CustomEvent(DUSK_ANNOUNCE_PROVIDER_EVENT, {
@@ -313,7 +329,7 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
         busy: session.walletBusy,
         error: session.walletError,
         status,
-        address: session.walletState.selectedAddress ?? '',
+        address: walletProfileOf(session.walletState)?.account ?? '',
         choices,
         preferredMissing: Boolean(session.walletState.preferredProviderMissing),
         onClose: runtime.connectKit.close,
@@ -336,9 +352,8 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
       while (!latestSession.walletDiscoveryReady && Date.now() < deadline1) {
         await act(async () => { await new Promise<void>((r) => setTimeout(r, 30)) })
       }
-      expect(latestSession.walletState.providerId).toBeNull()
-      expect(latestSession.walletState.availableProviders.map((p) => [p.name, p.transport])).toEqual([
-        ['Dusk Wallet', undefined],
+      expect(latestSession.walletState.providers.map((p) => [p.name, p.transport])).toEqual([
+        ['Dusk Wallet', 'extension'],
         ['Dusk Web Wallet', 'web'],
       ])
 
@@ -358,22 +373,17 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
       // and duplicate clicks while busy are ignored.
       const order: string[] = []
       const origPrepare = latestRuntime.wallet.prepareGesture.bind(latestRuntime.wallet)
-      const origSelect = latestRuntime.wallet.selectProvider.bind(latestRuntime.wallet)
       vi.spyOn(latestRuntime.wallet, 'prepareGesture').mockImplementation((opts) => {
         order.push(`prepare:${opts?.providerId ?? ''}`)
         return origPrepare(opts)
       })
-      vi.spyOn(latestRuntime.wallet, 'selectProvider').mockImplementation(async (id) => {
-        order.push(`select:${id}`)
-        return origSelect(id)
-      })
-      const webChoice = latestSession.walletState.availableProviders.find((p) => p.rdns === DEFAULT_WEB_WALLET_RDNS)!
+      const webChoice = latestSession.walletState.providers.find((p) => p.rdns === DEFAULT_WEB_WALLET_RDNS)!
       let resolveConnect!: (profiles: Array<{ account: string; profileId: string }>) => void
       const connectPromise = new Promise<Array<{ account: string; profileId: string }>>((resolve) => {
         resolveConnect = resolve
       })
-      vi.spyOn(latestRuntime.wallet, 'connect').mockImplementation(async () => {
-        order.push('connect')
+      vi.spyOn(latestRuntime.wallet, 'connect').mockImplementation(async (opts) => {
+        order.push(`connect:${opts?.providerId ?? ''}`)
         return connectPromise
       })
       const webBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Dusk Web Wallet'))!
@@ -382,7 +392,7 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
         // Synchronous assertion BEFORE yielding any microtask/timer!
         expect(order[0]).toBe(`prepare:${webChoice.uuid}`)
         expect(openSpy).toHaveBeenCalledTimes(1)
-        // Second click while busy must be ignored (no second prepareGesture or selectProvider).
+        // Second click while busy must be ignored (no second prepareGesture or connect).
         void latestSession.handleSelectWalletProvider(webChoice.uuid)
         expect(order.filter((item) => item.startsWith('prepare:'))).toHaveLength(1)
       })
@@ -390,7 +400,7 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
       await act(async () => {
         await flushTimers()
       })
-      expect(order).toEqual([`prepare:${webChoice.uuid}`, `select:${webChoice.uuid}`, 'connect'])
+      expect(order).toEqual([`prepare:${webChoice.uuid}`, `connect:${webChoice.uuid}`])
       expect(openSpy).toHaveBeenCalledTimes(1)
     } finally {
       await act(async () => {
@@ -413,11 +423,11 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
         await flushTimers()
       })
       const deadline2 = Date.now() + 4000
-      while ((!latestSession.walletDiscoveryReady || !latestSession.walletState.authorized) && Date.now() < deadline2) {
+      while ((!latestSession.walletDiscoveryReady || latestSession.walletState.session.status === 'disconnected') && Date.now() < deadline2) {
         await act(async () => { await new Promise<void>((r) => setTimeout(r, 30)) })
       }
-      expect(latestSession.walletState.providerId).toBe(extUuid)
-      expect(latestSession.walletState.selectedAddress).toBe(VALID_ACCOUNT)
+      expect(latestSession.walletState.selectedProvider?.uuid).toBe(extUuid)
+      expect(walletProfileOf(latestSession.walletState)?.account).toBe(VALID_ACCOUNT)
 
       await act(async () => {
         await latestRuntime.wallet.disconnect()
@@ -448,10 +458,10 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
         await flushTimers()
       })
       const deadline3 = Date.now() + 4000
-      while ((!latestSession.walletDiscoveryReady || !latestSession.walletState.authorized) && Date.now() < deadline3) {
+      while ((!latestSession.walletDiscoveryReady || latestSession.walletState.session.status === 'disconnected') && Date.now() < deadline3) {
         await act(async () => { await new Promise<void>((r) => setTimeout(r, 30)) })
       }
-      expect(latestSession.walletState.providerId).toBe(extUuid)
+      expect(latestSession.walletState.selectedProvider?.uuid).toBe(extUuid)
       expect(walletConnectionStatus(latestSession.walletState, true, 'dusk:2', '')).toBe('locked')
       expect(walletProviderChoices(latestSession.walletState)).toEqual([])
     } finally {
@@ -486,7 +496,7 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
         busy: session.walletBusy,
         error: session.walletError,
         status,
-        address: session.walletState.selectedAddress ?? '',
+        address: walletProfileOf(session.walletState)?.account ?? '',
         choices,
         preferredMissing: Boolean(session.walletState.preferredProviderMissing),
         onClose: runtime.connectKit.close,
@@ -508,8 +518,8 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
       while (!latestSession4.walletDiscoveryReady && Date.now() < deadline4) {
         await act(async () => { await new Promise<void>((r) => setTimeout(r, 30)) })
       }
-      expect(latestSession4.walletState.providerId).toBeNull()
-      expect(latestSession4.walletState.availableProviders).toHaveLength(2)
+      expect(latestSession4.walletState.selectedProvider).toBeNull()
+      expect(latestSession4.walletState.providers).toHaveLength(2)
       expect(latestSession4.walletState.preferredProviderMissing).toBe(true)
       await act(async () => {
         await latestSession4.handleOpenWalletConnection()
@@ -527,9 +537,8 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
     }
 
     // Scenario 5: Delayed inpage.js DUSK_PROVIDER_STATE hydration through real createWalletSession:
-    // (a) unlocked returning extension with saved preference stays connected across walletSession's second refresh,
-    // (b) locked returning extension with saved preference whose isAuthorized flips silently after 120ms transitions
-    //     immediately to 'locked' (Unlock wallet) without waiting for the 10s poll.
+    // (a) unlocked returning extension with saved preference hydrates atomically when DUSK_PROVIDER_STATE arrives,
+    // (b) locked returning extension with saved preference transitions immediately to 'locked' (Unlock wallet).
     window.localStorage.setItem(DUSK_SELECTED_PROVIDER_STORAGE_KEY, JSON.stringify({ version: 1, rdns: 'network.dusk.wallet' }))
     extAuthorized = false
     extProfiles = [{ account: VALID_ACCOUNT, profileId: 'primary' }]
@@ -542,13 +551,18 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
         root5.render(createElement(Harness4))
         await flushTimers()
       })
+      await act(async () => {
+        extAuthorized = true
+        emitExt('connect', { chainId: 'dusk:2' })
+        await flushTimers()
+      })
       const deadline5 = Date.now() + 4000
-      while ((!latestSession4.walletDiscoveryReady || !latestSession4.walletState.authorized) && Date.now() < deadline5) {
+      while ((!latestSession4.walletDiscoveryReady || latestSession4.walletState.session.status === 'disconnected') && Date.now() < deadline5) {
         await act(async () => { await new Promise<void>((r) => setTimeout(r, 30)) })
       }
-      expect(latestSession4.walletState.providerId).toBe(extUuid)
-      expect(latestSession4.walletState.authorized).toBe(true)
-      expect(latestSession4.walletState.selectedAddress).toBe(VALID_ACCOUNT)
+      expect(latestSession4.walletState.selectedProvider?.uuid).toBe(extUuid)
+      expect(latestSession4.walletState.session.status).toBe('connected')
+      expect(walletProfileOf(latestSession4.walletState)?.account).toBe(VALID_ACCOUNT)
       expect(walletProviderChoices(latestSession4.walletState)).toEqual([])
     } finally {
       await act(async () => {
@@ -557,7 +571,7 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
       })
     }
 
-    // (b) Saved preference + locked extension whose DUSK_PROVIDER_STATE flips isAuthorized silently at ~100ms.
+    // (b) Saved preference + locked extension whose DUSK_PROVIDER_STATE hydrates via atomic connect event.
     window.localStorage.setItem(DUSK_SELECTED_PROVIDER_STORAGE_KEY, JSON.stringify({ version: 1, rdns: 'network.dusk.wallet' }))
     extAuthorized = false
     extProfiles = []
@@ -573,15 +587,15 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
       while (!latestSession4.walletDiscoveryReady && Date.now() < deadline6a) {
         await act(async () => { await new Promise<void>((r) => setTimeout(r, 30)) })
       }
-      expect(latestSession4.walletState.providerId).toBe(extUuid)
-      expect(latestSession4.walletState.authorized).toBe(false)
-      // Simulate silent inpage.js DUSK_PROVIDER_STATE flip (no "connect" event).
-      extAuthorized = true
-      const deadline6b = Date.now() + 2000
-      while (!latestSession4.walletState.authorized && Date.now() < deadline6b) {
-        await act(async () => { await new Promise<void>((r) => setTimeout(r, 30)) })
-      }
-      expect(latestSession4.walletState.authorized).toBe(true)
+      expect(latestSession4.walletState.selectedProvider?.uuid).toBe(extUuid)
+      expect(latestSession4.walletState.session.status).toBe('disconnected')
+      // Simulate atomic inpage.js DUSK_PROVIDER_STATE push emitting connect when background hydrates.
+      await act(async () => {
+        extAuthorized = true
+        emitExt('connect', { chainId: 'dusk:2' })
+        await flushTimers()
+      })
+      expect(latestSession4.walletState.session.status).toBe('locked')
       expect(walletConnectionStatus(latestSession4.walletState, true, 'dusk:2', '')).toBe('locked')
       expect(walletProviderChoices(latestSession4.walletState)).toEqual([])
     } finally {
@@ -874,7 +888,8 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
         await flushTimers()
       })
       expect(latestRuntime.runtimeConfig.webWallet.connectUrl).toBeNull()
-      expect(latestRuntime.wallet.state.installed).toBe(false)
+      expect(latestRuntime.wallet.state.providers).toEqual([])
+      expect(latestRuntime.wallet.state.selectedProvider).toBeNull()
       expect(messageListeners.size).toBe(0)
     } finally {
       await act(async () => {
@@ -886,25 +901,19 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
 
   it('calls prepareGesture synchronously on click when disconnected and discovery is ready, and skips when connected', async () => {
     const prepareGesture = vi.fn(() => true)
+    const webInfo = { uuid: 'p1', name: 'Dusk Web Wallet', rdns: 'network.dusk.web-wallet', icon: '', transport: 'web' as const }
     const initialState: DuskWalletState = {
-      installed: true,
-      authorized: false,
-      accounts: [],
-      profiles: [],
-      chainId: 'dusk:2',
-      selectedAddress: null,
-      selectedProfile: null,
-      availableProviders: [{ uuid: 'p1', name: 'Dusk Web Wallet', rdns: 'network.dusk.web-wallet', icon: '' }],
-      providerId: 'p1',
-      providerInfo: { uuid: 'p1', name: 'Dusk Web Wallet', rdns: 'network.dusk.web-wallet', icon: '' },
-      node: null,
+      ready: true,
+      providers: [webInfo],
+      selectedProvider: webInfo,
+      preferredProviderMissing: false,
+      session: { status: 'disconnected' },
       capabilities: null,
-      lastUpdated: 0,
     }
     const wallet = {
       state: initialState,
       ready: vi.fn(async () => {}),
-      discoverProviders: vi.fn(async () => []),
+      discoverProviders: vi.fn(),
       refresh: vi.fn(async () => {}),
       connect: vi.fn(async () => [{ account: VALID_ACCOUNT, profileId: 'primary' }]),
       prepareGesture,
@@ -938,13 +947,15 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
     expect(prepareGesture).toHaveBeenCalledTimes(1)
 
     // Once connected, clicking wallet control opens the modal without preparing a popup gesture.
+    const connectedProfile = { account: VALID_ACCOUNT, profileId: 'primary' }
     wallet.state = {
       ...wallet.state,
-      authorized: true,
-      accounts: [VALID_ACCOUNT],
-      profiles: [{ account: VALID_ACCOUNT, profileId: 'primary' }],
-      selectedAddress: VALID_ACCOUNT,
-      selectedProfile: { account: VALID_ACCOUNT, profileId: 'primary' },
+      session: {
+        status: 'connected',
+        profile: connectedProfile,
+        profiles: [connectedProfile],
+        network: { chainId: 'dusk:2' },
+      },
     }
     await act(async () => {
       await latest.handleOpenWalletConnection()
@@ -960,37 +971,45 @@ describe('web wallet runtime, gesture, popup-blocked dialog, and StrictMode clea
 
 describe('useDuskDomainWriter pre-dispatch vs outcome_unknown onNotBroadcast handling', () => {
   it.each([
-    ['plain user rejection', 4001, 1, undefined, null, DEFAULT_WEB_WALLET_RDNS],
-    ['popup_blocked_cancelled', 4001, 1, { reason: 'popup_blocked_cancelled' }, POPUP_BLOCKED_CANCELLED_MESSAGE, DEFAULT_WEB_WALLET_RDNS],
-    ['popup_blocked', 4900, 1, { reason: 'popup_blocked' }, null, DEFAULT_WEB_WALLET_RDNS],
-    ['coop_or_popup_closed', 4900, 1, { reason: 'coop_or_popup_closed' }, null, DEFAULT_WEB_WALLET_RDNS],
-    ['coop_or_handshake_timeout', 4900, 1, { reason: 'coop_or_handshake_timeout' }, null, DEFAULT_WEB_WALLET_RDNS],
-    ['popup_closed', 4001, 1, { reason: 'popup_closed' }, POPUP_CLOSED_EARLY_MESSAGE, DEFAULT_WEB_WALLET_RDNS],
-    ['wallet_closed', 4001, 1, { reason: 'wallet_closed' }, POPUP_CLOSED_EARLY_MESSAGE, DEFAULT_WEB_WALLET_RDNS],
-    ['popup_reloaded', 4900, 1, { reason: 'popup_reloaded' }, null, DEFAULT_WEB_WALLET_RDNS],
-    ['opener_unreachable', 4900, 1, { reason: 'opener_unreachable' }, null, DEFAULT_WEB_WALLET_RDNS],
-    ['explicit sent:false', -32603, 1, { sent: false }, null, DEFAULT_WEB_WALLET_RDNS],
-    ['REQUEST_PENDING', -32002, 1, undefined, null, DEFAULT_WEB_WALLET_RDNS],
-    ['popup expected-network/account 4100 refusal', 4100, 1, undefined, null, DEFAULT_WEB_WALLET_RDNS],
-    ['extension 4100 refusal stays conservative', 4100, 0, undefined, null, 'network.dusk.wallet'],
-    ['outcome_unknown', 4900, 0, { reason: 'outcome_unknown' }, null, DEFAULT_WEB_WALLET_RDNS],
-    ['request_timeout', 4900, 0, { reason: 'request_timeout' }, null, DEFAULT_WEB_WALLET_RDNS],
-  ])('for %s (code %i), invokes onNotBroadcast %i time(s) and preserves popup tx message', async (label, code, expectedCalls, data, expectedRejectedMessage, rdns) => {
+    ['plain user rejection', 4001, 1, undefined, null, DEFAULT_WEB_WALLET_RDNS, 'web'],
+    ['popup_blocked_cancelled', 4001, 1, { reason: 'popup_blocked_cancelled' }, POPUP_BLOCKED_CANCELLED_MESSAGE, DEFAULT_WEB_WALLET_RDNS, 'web'],
+    ['popup_blocked', 4900, 1, { reason: 'popup_blocked' }, null, DEFAULT_WEB_WALLET_RDNS, 'web'],
+    ['coop_or_popup_closed', 4900, 1, { reason: 'coop_or_popup_closed' }, null, DEFAULT_WEB_WALLET_RDNS, 'web'],
+    ['coop_or_handshake_timeout', 4900, 1, { reason: 'coop_or_handshake_timeout' }, null, DEFAULT_WEB_WALLET_RDNS, 'web'],
+    ['popup_closed', 4001, 1, { reason: 'popup_closed' }, POPUP_CLOSED_EARLY_MESSAGE, DEFAULT_WEB_WALLET_RDNS, 'web'],
+    ['wallet_closed', 4001, 1, { reason: 'wallet_closed' }, POPUP_CLOSED_EARLY_MESSAGE, DEFAULT_WEB_WALLET_RDNS, 'web'],
+    ['popup_reloaded', 4900, 1, { reason: 'popup_reloaded' }, null, DEFAULT_WEB_WALLET_RDNS, 'web'],
+    ['opener_unreachable', 4900, 1, { reason: 'opener_unreachable' }, null, DEFAULT_WEB_WALLET_RDNS, 'web'],
+    ['explicit sent:false', -32603, 1, { sent: false }, null, DEFAULT_WEB_WALLET_RDNS, 'web'],
+    ['REQUEST_PENDING', -32002, 1, undefined, null, DEFAULT_WEB_WALLET_RDNS, 'web'],
+    ['popup expected-network/account 4100 refusal (custom web RDNS)', 4100, 1, undefined, null, 'com.custom.web-wallet', 'web'],
+    ['extension 4100 refusal stays conservative even with web RDNS', 4100, 0, undefined, null, DEFAULT_WEB_WALLET_RDNS, 'extension'],
+    ['outcome_unknown', 4900, 0, { reason: 'outcome_unknown' }, null, DEFAULT_WEB_WALLET_RDNS, 'web'],
+    ['request_timeout', 4900, 0, { reason: 'request_timeout' }, null, DEFAULT_WEB_WALLET_RDNS, 'web'],
+  ] as const)('for %s (code %i), invokes onNotBroadcast %i time(s) and preserves popup tx message', async (label, code, expectedCalls, data, expectedRejectedMessage, rdns, transport) => {
+    const selectedProvider = {
+      uuid: 'p1',
+      name: transport === 'web' ? 'Dusk Web Wallet' : 'Dusk Wallet',
+      rdns,
+      icon: '',
+      transport,
+    }
+    const profile = { account: VALID_ACCOUNT, profileId: 'primary' }
     const wallet = {
       state: {
-        installed: true,
-        authorized: true,
+        ready: true,
+        providers: [selectedProvider],
+        selectedProvider,
+        preferredProviderMissing: false,
         explicitlyDisconnected: false,
         generation: 1,
-        chainId: 'dusk:2',
-        accounts: [VALID_ACCOUNT],
-        profiles: [{ account: VALID_ACCOUNT, profileId: 'primary' }],
-        selectedAddress: VALID_ACCOUNT,
-        selectedProfile: { account: VALID_ACCOUNT, profileId: 'primary' },
-        availableProviders: [],
-        providerId: 'p1',
-        providerInfo: { uuid: 'p1', name: rdns === DEFAULT_WEB_WALLET_RDNS ? 'Dusk Web Wallet' : 'Dusk Wallet', rdns, icon: '' },
-        node: null,
+        session: {
+          status: 'connected' as const,
+          profile,
+          profiles: [profile] as const,
+          network: { chainId: 'dusk:2' },
+        },
+        capabilities: null,
       },
     }
     const liveDuskDomainsApp = {

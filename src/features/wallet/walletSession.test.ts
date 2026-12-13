@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { DuskWallet, type DuskProvider, type DuskWalletState } from '@dusk/connect'
 import { createWalletSession } from './walletSession'
-import { deriveWalletSessionModel, walletConnectionStatus } from './walletStatus'
+import { deriveWalletSessionModel, walletChainIdOf, walletConnectionStatus, walletProfileOf } from './walletStatus'
 import { performWalletConnectionAction } from './walletConnectionAction'
 
 const cleanups: Array<() => void> = []
@@ -25,7 +25,7 @@ async function fixture(initialProfiles = [{ account: 'A', profileId: 'primary' }
     }),
   }
   const emit = (event: string, value?: unknown) => listeners.get(event)?.forEach(callback => callback(value))
-  const base = new DuskWallet({ provider: provider as unknown as DuskProvider, rememberLastUsedProvider: false, autoRefresh: false })
+  const base = new DuskWallet({ provider: provider as unknown as DuskProvider, storageKey: null, autoRefresh: false })
   const wallet = createWalletSession(base)
   cleanups.push(wallet.destroy)
   await wallet.ready()
@@ -47,8 +47,8 @@ it.each(['disconnect', 'authorization loss'])('hides delayed profiles after %s',
   wallet.subscribe(state => seen.push(state))
   profiles.resolve([{ account: 'A', profileId: 'primary' }])
   await refresh
-  expect(wallet.state).toMatchObject({ authorized: false, selectedAddress: null, profiles: [], accounts: [] })
-  expect(seen.every(state => state.selectedAddress === null)).toBe(true)
+  expect(wallet.state.session).toEqual({ status: 'disconnected' })
+  expect(seen.every(state => walletProfileOf(state) === null)).toBe(true)
   expect(deriveWalletSessionModel(wallet.state, true).status).toBe('disconnected')
 })
 
@@ -59,10 +59,11 @@ it('keeps explicit disconnect masked even when revocation fails and refresh rest
   await expect(wallet.disconnect()).rejects.toThrow('offline')
   emit('connect', { chainId: 'dusk:0' })
   await wallet.refresh()
-  expect(wallet.state).toMatchObject({ explicitlyDisconnected: true, authorized: false, selectedAddress: null, profiles: [], accounts: [] })
+  expect(wallet.state).toMatchObject({ explicitlyDisconnected: true, session: { status: 'disconnected' } })
   await expect(wallet.getPublicBalance()).rejects.toThrow('Connect your wallet')
   await wallet.connect()
-  expect(wallet.state).toMatchObject({ explicitlyDisconnected: false, authorized: true, selectedAddress: 'A' })
+  expect(wallet.state.explicitlyDisconnected).toBe(false)
+  expect(walletProfileOf(wallet.state)?.account).toBe('A')
 })
 
 it('keeps explicit disconnect after rejected reconnection', async () => {
@@ -78,29 +79,36 @@ it('keeps explicit disconnect after rejected reconnection', async () => {
 
   await expect(wallet.disconnect()).rejects.toThrow('offline')
   await expect(wallet.connect()).rejects.toThrow('User rejected')
-  expect(wallet.state).toMatchObject({ explicitlyDisconnected: true, authorized: false, selectedAddress: null })
+  expect(wallet.state).toMatchObject({ explicitlyDisconnected: true, session: { status: 'disconnected' } })
 })
 
 it('keeps a new connection when an older profiles read finishes', async () => {
   const { wallet, provider } = await fixture()
   const delayed = Promise.withResolvers<unknown>()
-  provider.request.mockImplementationOnce(async () => null).mockImplementationOnce(async () => 'dusk:0').mockImplementationOnce(() => delayed.promise)
+  const request = provider.request.getMockImplementation()!
+  let profilesDelayed = false
+  provider.request.mockImplementation(args => {
+    if (args.method === 'dusk_profiles' && !profilesDelayed) {
+      profilesDelayed = true
+      return delayed.promise
+    }
+    return request(args)
+  })
   const refresh = wallet.refresh()
-  await vi.waitFor(() => expect(provider.request).toHaveBeenCalledTimes(3))
+  await vi.waitFor(() => expect(profilesDelayed).toBe(true))
   await wallet.disconnect()
   provider.profiles = [{ account: 'B', profileId: 'primary' }]
   const connected = wallet.connect()
   await vi.waitFor(() => expect(provider.request).toHaveBeenCalledWith(expect.objectContaining({ method: 'dusk_requestProfiles' })))
   delayed.resolve([{ account: 'A', profileId: 'primary' }])
   await expect(Promise.all([refresh, connected])).resolves.toBeDefined()
-  expect(wallet.state.selectedAddress).toBe('B')
+  expect(walletProfileOf(wallet.state)?.account).toBe('B')
 })
 
 it('requires authorization and a selected profile even if old accounts remain', async () => {
   const { wallet } = await fixture()
-  for (const changed of [{ authorized: false }, { selectedProfile: null }]) {
-    expect(deriveWalletSessionModel({ ...wallet.state, ...changed }, true)).toMatchObject({ status: 'disconnected', selectedAddress: '', canSign: false })
-  }
+  expect(deriveWalletSessionModel({ ...wallet.state, session: { status: 'disconnected' } }, true)).toMatchObject({ status: 'disconnected', selectedAddress: '', canSign: false })
+  expect(deriveWalletSessionModel({ ...wallet.state, session: { status: 'locked', network: null } }, true)).toMatchObject({ status: 'locked', selectedAddress: '', canSign: false })
 })
 
 it.each(['balance', 'shielded address'])('drops a %s from a session that disconnected and reconnected', async kind => {
@@ -132,7 +140,15 @@ it('prioritizes session invalidation when an in-flight wallet read rejects', asy
 it.each(['accountsChanged', 'profilesChanged', 'lock', 'chainChanged', 'duskNodeChanged', 'disconnect'])('re-syncs after %s during a slow refresh with at most one queued refresh', async event => {
   const { wallet, provider, emit } = await fixture()
   const delayed = Promise.withResolvers<unknown>()
-  provider.request.mockImplementationOnce(async () => null).mockImplementationOnce(() => delayed.promise)
+  const request = provider.request.getMockImplementation()!
+  let chainDelayed = false
+  provider.request.mockImplementation(args => {
+    if (args.method === 'dusk_chainId' && !chainDelayed) {
+      chainDelayed = true
+      return delayed.promise
+    }
+    return request(args)
+  })
   const refresh = wallet.refresh()
   await vi.waitFor(() => expect(provider.request).toHaveBeenCalledTimes(3))
   provider.profiles = event === 'lock' ? [] : [{ account: 'B', profileId: 'another-profile' }]
@@ -143,7 +159,8 @@ it.each(['accountsChanged', 'profilesChanged', 'lock', 'chainChanged', 'duskNode
   delayed.resolve('dusk:0')
   await refresh
   expect(provider.request).toHaveBeenCalledTimes(6)
-  expect(wallet.state).toMatchObject({ chainId: 'dusk:1', selectedAddress: event === 'lock' || event === 'disconnect' ? null : 'B' })
+  expect(walletChainIdOf(wallet.state)).toBe(event === 'disconnect' ? '' : 'dusk:1')
+  expect(walletProfileOf(wallet.state)?.account ?? null).toBe(event === 'lock' || event === 'disconnect' ? null : 'B')
   if (event === 'lock') expect(deriveWalletSessionModel(wallet.state, true)).toMatchObject({ status: 'locked', selectedAddress: '' })
 })
 
@@ -168,32 +185,41 @@ it.each(['profilesChanged', 'reconnect', 'disconnect'])('never publishes stale A
   wallet.subscribe(state => seen.push(state))
   delayed.resolve([{ account: 'A', profileId: 'primary' }])
   await vi.waitFor(() => expect(reads).toBe(2))
-  expect(wallet.state.selectedAddress).toBeNull()
-  expect(seen.every(state => state.selectedAddress === null)).toBe(true)
+  expect(walletProfileOf(wallet.state)).toBeNull()
+  expect(seen.every(state => walletProfileOf(state) === null)).toBe(true)
   corrective.resolve([])
   await Promise.all([refresh, connected])
-  expect(wallet.state).toMatchObject({ profiles: [], accounts: [], selectedAddress: null })
-  expect(seen.every(state => state.selectedAddress === null)).toBe(true)
+  expect(walletProfileOf(wallet.state)).toBeNull()
+  expect(seen.every(state => walletProfileOf(state) === null)).toBe(true)
 })
 
 it('restores profiles in the base wallet and observes a later lock, including a delayed pre-lock response', async () => {
   const { wallet, base, provider, emit } = await fixture([])
   const a = [{ account: 'A', profileId: 'primary' }]
-  provider.request.mockImplementationOnce(async () => null).mockImplementationOnce(async () => 'dusk:0').mockResolvedValueOnce(a)
+  const request = provider.request.getMockImplementation()!
+  provider.profiles = a
   await wallet.refresh()
-  expect(base.state.selectedAddress).toBe('A')
-  expect(wallet.state.selectedAddress).toBe('A')
+  expect(walletProfileOf(base.state)?.account).toBe('A')
+  expect(walletProfileOf(wallet.state)?.account).toBe('A')
   provider.request.mockClear()
   const delayed = Promise.withResolvers<unknown>()
-  provider.request.mockImplementationOnce(async () => null).mockImplementationOnce(async () => 'dusk:0').mockImplementationOnce(() => delayed.promise)
+  let profilesDelayed = false
+  provider.request.mockImplementation(args => {
+    if (args.method === 'dusk_profiles' && !profilesDelayed) {
+      profilesDelayed = true
+      return delayed.promise
+    }
+    return request(args)
+  })
   const refresh = wallet.refresh()
   await vi.waitFor(() => expect(provider.request).toHaveBeenCalledTimes(3))
+  provider.profiles = []
   emit('profilesChanged', [])
   expect(walletConnectionStatus(wallet.state, true)).toBe('locked')
   delayed.resolve(a)
   await refresh
   expect(walletConnectionStatus(wallet.state, true)).toBe('locked')
-  expect(base.state.selectedAddress).toBeNull()
+  expect(walletProfileOf(base.state)).toBeNull()
   expect(provider.request).toHaveBeenCalledTimes(6)
 })
 
@@ -225,7 +251,7 @@ it.each(['connected', 'locked', 'late authorization'])('re-syncs approval events
   const pending = performWalletConnectionAction({ wallet, expectedChainId: 'dusk:0', refreshWalletConnectionState: refresh, refreshWalletSessionState: refresh })
   if (status === 'locked') await expect(pending).rejects.toThrow('Unlock your wallet')
   else await expect(pending).resolves.toEqual({ openModal: false })
-  expect(wallet.state.selectedAddress).toBe(status === 'locked' ? null : 'B')
+  expect(walletProfileOf(wallet.state)?.account ?? null).toBe(status === 'locked' ? null : 'B')
 })
 
 function claimStorage() {
@@ -284,7 +310,7 @@ it('forgets A through a delayed refresh, switch to B and lock, and remembers onl
   expect(storage.getItem(key)).toBeNull()
   corrective.resolve([])
   await refresh
-  expect(wallet.state.selectedProfile).toBeNull()
+  expect(walletProfileOf(wallet.state)).toBeNull()
   expect(storage.getItem(key)).toBeNull()
   provider.request.mockImplementation(request)
   provider.profiles = [{ account: 'B', profileId: 'primary' }]
@@ -305,7 +331,7 @@ it('does not unmask a retained profile when approval returns no profiles', async
   })
   await expect(wallet.disconnect()).rejects.toThrow('offline')
   await expect(wallet.connect()).rejects.toThrow('wallet session changed')
-  expect(wallet.state).toMatchObject({ explicitlyDisconnected: true, selectedAddress: null })
+  expect(wallet.state).toMatchObject({ explicitlyDisconnected: true, session: { status: 'disconnected' } })
 })
 
 it('keeps a later disconnect while approval is pending', async () => {
@@ -322,12 +348,12 @@ it('keeps a later disconnect while approval is pending', async () => {
   await expect(wallet.disconnect()).rejects.toThrow('offline')
   approval.resolve([{ account: 'A', profileId: 'primary' }])
   await expect(pending).rejects.toThrow('wallet session changed')
-  expect(wallet.state).toMatchObject({ explicitlyDisconnected: true, selectedAddress: null })
+  expect(wallet.state).toMatchObject({ explicitlyDisconnected: true, session: { status: 'disconnected' } })
 })
 
 it('preserves an ordinary locked-wallet rejection when the session has not changed', async () => {
   const { wallet, provider } = await fixture([])
   const locked = new Error('Wallet is locked')
   provider.request.mockRejectedValueOnce(locked)
-  await expect(wallet.getPublicBalance()).rejects.toBe(locked)
+  await expect(wallet.getPublicBalance()).rejects.toThrow('Wallet is locked')
 })

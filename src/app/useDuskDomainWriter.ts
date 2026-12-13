@@ -1,13 +1,12 @@
 import { captureWalletSession } from '../features/wallet/captureWalletSession'
-import { DuskWalletUnauthorizedError, DuskWalletUserRejectedError, ERROR_CODES } from '@dusk/connect'
-import { DEFAULT_WEB_WALLET_RDNS } from '@dusk/connect/popup'
+import { ERROR_CODES, isDuskError } from '@dusk/connect'
 import { WriteBalanceError } from '@duskdomains/sdk'
-import { WalletSessionChangedError } from '../features/wallet/sessionWriteWallet'
+import { WalletSessionChangedError } from '../features/wallet/walletSession'
 import { ConfirmationPause, readTransactionReceipt, waitForConfirmation, type ConfirmationState, type PendingConfirmation } from './confirmationRead'
 import { staleIndexerData } from './indexerIdentity'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import type { DuskWalletLike } from '../features/wallet/walletSessionTypes'
-import { walletConnectionStatus } from '../features/wallet/walletStatus'
+import { walletChainIdOf, walletConnectionStatus, walletProfileOf } from '../features/wallet/walletStatus'
 import type { createWriteAccess } from './writeAccess'
 import {
   submitDuskDomainWrite as submitDuskDomainWriteCall,
@@ -62,8 +61,8 @@ export function useDuskDomainWriter({
 
   const captureSession = useCallback((account?: string) => {
     const session = captureWalletSession(wallet)
-    const matchesAccount = !account || wallet.state.selectedProfile?.account === account
-    const matchesChain = wallet.state.chainId?.trim().toLowerCase() === chainId.trim().toLowerCase()
+    const matchesAccount = !account || walletProfileOf(wallet.state)?.account === account
+    const matchesChain = walletChainIdOf(wallet.state) === chainId.trim().toLowerCase()
     return () => matchesAccount && matchesChain && session()
   }, [chainId, wallet])
 
@@ -92,7 +91,7 @@ export function useDuskDomainWriter({
     if (!liveDuskDomainsApp) throw new Error('Preview is read only. No transaction was sent.')
     const session = expectedSession ?? captureSession()
     if (!session()) throw new WalletSessionChangedError()
-    const profile = wallet.state.selectedProfile
+    const profile = walletProfileOf(wallet.state)
     let walletRequested = false
     let walletRejected = false
     const app: DuskConnectAppLike = {
@@ -103,9 +102,10 @@ export function useDuskDomainWriter({
         const unavailable = accessRef.current.reason(call)
         if (unavailable) throw new Error(unavailable)
         const state = wallet.state
+        const liveProfile = walletProfileOf(state)
         if (state.explicitlyDisconnected || walletConnectionStatus(state, true, chainId, chainId === 'dusk:0' ? nodeUrl : '') !== 'connected'
-          || state.chainId?.trim().toLowerCase() !== chainId.trim().toLowerCase()
-          || !profile || state.selectedProfile?.account !== profile.account || state.selectedProfile?.profileId !== profile.profileId) {
+          || walletChainIdOf(state) !== chainId.trim().toLowerCase()
+          || !profile || liveProfile?.account !== profile.account || liveProfile?.profileId !== profile.profileId) {
           throw new Error('The wallet session changed. Connect your wallet and try again.')
         }
         if (!session()) throw new WalletSessionChangedError()
@@ -121,11 +121,13 @@ export function useDuskDomainWriter({
           const data = (error as { data?: { reason?: unknown; sent?: unknown } } | null)?.data
           const reason = data?.reason
           const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined
-          const isWebPopup = state.providerInfo?.rdns === DEFAULT_WEB_WALLET_RDNS
+          const isWebPopup = state.selectedProvider?.transport === 'web'
           const webPopupUnauthorized = isWebPopup
-            && (error instanceof DuskWalletUnauthorizedError || code === ERROR_CODES.UNAUTHORIZED)
+            && (isDuskError(error, 'unauthorized') || code === ERROR_CODES.UNAUTHORIZED)
           const preDispatchPopupFailure =
-            reason === 'popup_blocked'
+            isDuskError(error, 'popup_blocked')
+            || isDuskError(error, 'context_changed')
+            || reason === 'popup_blocked'
             || reason === 'popup_blocked_cancelled'
             || reason === 'coop_or_popup_closed'
             || reason === 'coop_or_handshake_timeout'
@@ -133,7 +135,7 @@ export function useDuskDomainWriter({
             || reason === 'wallet_closed'
             || reason === 'popup_reloaded'
             || reason === 'opener_unreachable'
-          walletRejected = error instanceof DuskWalletUserRejectedError
+          walletRejected = isDuskError(error, 'user_rejected')
             || error instanceof WriteBalanceError
             || error instanceof WalletSessionChangedError
             || preDispatchPopupFailure

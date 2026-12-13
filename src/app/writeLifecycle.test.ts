@@ -3,8 +3,8 @@ import { storeCommitCall, WriteBalanceError } from '@duskdomains/sdk'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, expect, it, vi } from 'vitest'
-import { DuskWalletUserRejectedError } from '@dusk/connect'
-import { WalletSessionChangedError } from '../features/wallet/sessionWriteWallet'
+import { DuskError } from '@dusk/connect'
+import { WalletSessionChangedError } from '../features/wallet/walletSession'
 import { DEFAULT_FEE_CONFIG, storeCommitRequest, listPendingNameReservations, namehashHex } from '../names/internal'
 import { prepareRegistrationCommit } from '../features/registration/prepareRegistrationCommit'
 import { saveDomainRecords } from '../features/domains/saveDomainRecords'
@@ -12,7 +12,20 @@ import { createWriteAccess } from './writeAccess'
 import { unpaused } from './operatorPause'
 import { useDuskDomainWriter } from './useDuskDomainWriter'
 
-const wallet = { state: { installed: true, authorized: true, chainId: 'dusk:0', profiles: [{ account: 'owner', profileId: 'primary' }], selectedProfile: { account: 'owner', profileId: 'primary' } } as import('@dusk/connect').DuskWalletState }
+const makeWalletState = (account = 'owner', profileId = 'primary', chainId: string | null = 'dusk:0', nodeUrl?: string) => ({
+  ready: true,
+  providers: [{ uuid: 'p1', name: 'Dusk Wallet', icon: '', rdns: 'network.dusk.wallet', transport: 'extension' as const }],
+  selectedProvider: { uuid: 'p1', name: 'Dusk Wallet', icon: '', rdns: 'network.dusk.wallet', transport: 'extension' as const },
+  preferredProviderMissing: false,
+  capabilities: null,
+  session: {
+    status: 'connected' as const,
+    profile: { account, profileId },
+    profiles: [{ account, profileId }] as [{ account: string; profileId: string }],
+    network: chainId ? { chainId, ...(nodeUrl ? { nodeUrl } : {}) } : null,
+  },
+})
+const wallet = { state: makeWalletState() as import('@dusk/connect').DuskWalletState }
 
 
 
@@ -96,7 +109,7 @@ it.each(['reject', 'session', 'balance', 'transport', 'preparation', 'storage', 
   const h = fixture()
   if (outcome === 'balance') h.app.writeContract.mockRejectedValueOnce(new WriteBalanceError({ ok: false, code: 'insufficient_balance', availableLux: 0n, requiredLux: 1n }))
   if (outcome === 'session') h.app.writeContract.mockRejectedValueOnce(new WalletSessionChangedError())
-  if (outcome === 'reject') h.app.writeContract.mockRejectedValueOnce(new DuskWalletUserRejectedError())
+  if (outcome === 'reject') h.app.writeContract.mockRejectedValueOnce(new DuskError('user_rejected', 'User rejected', { code: 4001 }))
   if (outcome === 'transport') h.app.writeContract.mockRejectedValueOnce(new Error('Transport cancelled after broadcast'))
   if (outcome === 'preparation') h.app.prepareContractCall.mockRejectedValueOnce(new Error('Cannot prepare call'))
   if (outcome === 'storage') vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => { throw new Error('Storage full') } })
@@ -154,23 +167,23 @@ it.each([true, false])('does not adopt a return visit after balance preflight (b
 })
 
 it.each(['lock', 'disconnect', 'authorization', 'network', 'account', 'profile', 'unknown chain', 'local node', 'generation', 'provider'])('sends nothing after %s during preparation without navigating', async change => {
-  const session = { state: { ...wallet.state, explicitlyDisconnected: false, generation: 1 } }
+  const session: { state: Record<string, unknown> } = { state: { ...makeWalletState('owner', 'primary', 'dusk:0', 'http://127.0.0.1:18181/'), explicitlyDisconnected: false, generation: 1 } }
   const h = fixture(session, 'http://127.0.0.1:18181/')
   const prepared = Promise.withResolvers<unknown>()
   h.app.prepareContractCall.mockReturnValueOnce(prepared.promise)
   const pending = prepareRegistrationCommit(h.props as never)
   await vi.waitFor(() => expect(h.app.prepareContractCall).toHaveBeenCalledOnce())
-  if (change === 'generation') session.state.generation++
-  if (change === 'provider') session.state.providerId = 'replacement'
-  if (change === 'lock') session.state = { ...session.state, profiles: [], selectedProfile: null }
+  if (change === 'generation') session.state.generation = Number(session.state.generation) + 1
+  if (change === 'provider') session.state = { ...session.state, selectedProvider: { ...(session.state.selectedProvider as object), uuid: 'replacement' } }
+  if (change === 'lock') session.state = { ...session.state, session: { status: 'locked', network: { chainId: 'dusk:0' } } }
   // Revocation can fail, leaving the base wallet authorized.
   if (change === 'disconnect') session.state.explicitlyDisconnected = true
-  if (change === 'authorization') session.state.authorized = false
-  if (change === 'local node') session.state.node = { nodeUrl: 'http://localhost:18181/' } as never
-  if (change === 'network') session.state.chainId = 'dusk:1'
-  if (change === 'unknown chain') session.state.chainId = null
-  if (change === 'account') session.state.selectedProfile = { account: 'other', profileId: 'primary' }
-  if (change === 'profile') session.state.selectedProfile = { account: 'owner', profileId: 'other' }
+  if (change === 'authorization') session.state = { ...session.state, session: { status: 'disconnected' } }
+  if (change === 'local node') session.state = { ...session.state, ...makeWalletState('owner', 'primary', 'dusk:0', 'http://localhost:18181/') }
+  if (change === 'network') session.state = { ...session.state, ...makeWalletState('owner', 'primary', 'dusk:1') }
+  if (change === 'unknown chain') session.state = { ...session.state, ...makeWalletState('owner', 'primary', null) }
+  if (change === 'account') session.state = { ...session.state, ...makeWalletState('other', 'primary', 'dusk:0', 'http://127.0.0.1:18181/') }
+  if (change === 'profile') session.state = { ...session.state, ...makeWalletState('owner', 'other', 'dusk:0', 'http://127.0.0.1:18181/') }
   prepared.resolve({})
   await pending
   expect(h.app.writeContract).not.toHaveBeenCalled()
@@ -180,10 +193,10 @@ it.each(['lock', 'disconnect', 'authorization', 'network', 'account', 'profile',
 })
 
 it('keeps the initiating session through balance recovery and submission', async () => {
-  const session = { state: { ...wallet.state, generation: 1 } }
+  const session: { state: Record<string, unknown> } = { state: { ...makeWalletState(), generation: 1 } }
   const h = fixture(session)
   h.props.ensurePublicBalanceForLiveWrite.mockImplementationOnce(async () => {
-    session.state.selectedProfile = { account: 'other-owner', profileId: 'secondary' }
+    session.state = { ...session.state, ...makeWalletState('other-owner', 'secondary', 'dusk:0') }
     return true
   })
   await prepareRegistrationCommit(h.props as never)

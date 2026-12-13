@@ -19,33 +19,29 @@ function WalletPolling(props: Parameters<typeof useWalletAutoRefresh>[0]) {
   useWalletAutoRefresh(props)
 }
 
+const DEFAULT_PROVIDER = {
+  icon: '',
+  name: 'Dusk Wallet',
+  rdns: 'network.dusk.wallet',
+  transport: 'extension' as const,
+  uuid: 'dusk-wallet',
+}
+
 function walletState(overrides: Partial<DuskWalletState> = {}): DuskWalletState {
   return {
-    accounts: [],
-    authorized: false,
-    availableProviders: [],
     capabilities: null,
-    chainId: null,
-    installed: true,
-    lastUpdated: 0,
-    node: null,
-    profiles: [],
-    providerId: 'dusk-wallet',
-    providerInfo: {
-      icon: '',
-      name: 'Dusk Wallet',
-      rdns: 'network.dusk.wallet',
-      uuid: 'dusk-wallet',
-    },
-    selectedAddress: null,
-    selectedProfile: null,
+    preferredProviderMissing: false,
+    providers: [DEFAULT_PROVIDER],
+    ready: true,
+    selectedProvider: DEFAULT_PROVIDER,
+    session: { status: 'disconnected' },
     ...overrides,
   }
 }
 
 describe('wallet status', () => {
   it('treats authorized empty profiles as locked, not signing-ready', () => {
-    const state = walletState({ authorized: true })
+    const state = walletState({ session: { status: 'locked', network: null } })
 
     expect(walletConnectionStatus(state, true)).toBe('locked')
     expect(walletCanSign(state, '')).toBe(false)
@@ -60,13 +56,14 @@ describe('wallet status', () => {
 
   it('requires a visible profile before enabling signing flows', () => {
     const selectedAddress = 'dusk1account'
+    const profile = { account: selectedAddress, profileId: 'primary' }
     const state = walletState({
-      accounts: [selectedAddress],
-      authorized: true,
-      chainId: 'dusk:3',
-      profiles: [{ account: selectedAddress, profileId: 'primary' }],
-      selectedAddress,
-      selectedProfile: { account: selectedAddress, profileId: 'primary' },
+      session: {
+        status: 'connected',
+        profile,
+        profiles: [profile],
+        network: { chainId: 'dusk:3' },
+      },
     })
 
     expect(walletConnectionStatus(state, true, 'dusk:3')).toBe('connected')
@@ -84,13 +81,14 @@ describe('wallet status', () => {
 
   it('keeps the address visible but blocks signing on the wrong network', () => {
     const selectedAddress = 'dusk1account'
+    const profile = { account: selectedAddress, profileId: 'primary' }
     const state = walletState({
-      accounts: [selectedAddress],
-      authorized: true,
-      chainId: 'dusk:3',
-      profiles: [{ account: selectedAddress, profileId: 'primary' }],
-      selectedAddress,
-      selectedProfile: { account: selectedAddress, profileId: 'primary' },
+      session: {
+        status: 'connected',
+        profile,
+        profiles: [profile],
+        network: { chainId: 'dusk:3' },
+      },
     })
 
     expect(walletConnectionStatus(state, true, 'dusk:0')).toBe('wrong-network')
@@ -107,29 +105,38 @@ describe('wallet status', () => {
 
   it('treats the default localnet node as wrong when this app uses its local proxy', () => {
     const selectedAddress = 'dusk1account'
+    const profile = { account: selectedAddress, profileId: 'primary' }
     const state = walletState({
-      accounts: [selectedAddress],
-      authorized: true,
-      chainId: 'dusk:0',
-      node: { chainId: 'dusk:0', networkName: 'Localnet', nodeUrl: 'http://127.0.0.1:8080/' },
-      profiles: [{ account: selectedAddress, profileId: 'primary' }],
-      selectedAddress,
-      selectedProfile: { account: selectedAddress, profileId: 'primary' },
+      session: {
+        status: 'connected',
+        profile,
+        profiles: [profile],
+        network: { chainId: 'dusk:0', networkName: 'Localnet', nodeUrl: 'http://127.0.0.1:8080/' },
+      },
     })
 
     expect(walletConnectionStatus(state, true, 'dusk:0', 'http://127.0.0.1:18181/')).toBe('wrong-network')
     expect(walletConnectionStatus({
       ...state,
-      node: { ...state.node!, nodeUrl: 'http://127.0.0.1:18181/' },
+      session: {
+        status: 'connected',
+        profile,
+        profiles: [profile],
+        network: { chainId: 'dusk:0', networkName: 'Localnet', nodeUrl: 'http://127.0.0.1:18181/' },
+      },
     }, true, 'dusk:0', 'http://127.0.0.1:18181/')).toBe('connected')
   })
 
   it('does not expose a stale selected address while detecting or locked', () => {
     const selectedAddress = 'dusk1previous'
+    const profile = { account: selectedAddress, profileId: 'primary' }
     const state = walletState({
-      accounts: [selectedAddress],
-      authorized: true,
-      selectedAddress,
+      session: {
+        status: 'connected',
+        profile,
+        profiles: [profile],
+        network: null,
+      },
     })
 
     expect(deriveWalletSessionModel(state, false)).toMatchObject({
@@ -137,7 +144,7 @@ describe('wallet status', () => {
       selectedAddress: '',
       status: 'detecting',
     })
-    expect(deriveWalletSessionModel({ ...state, accounts: [], selectedAddress: null }, true)).toMatchObject({
+    expect(deriveWalletSessionModel({ ...state, session: { status: 'locked', network: null } }, true)).toMatchObject({
       canSign: false,
       selectedAddress: '',
       status: 'locked',
@@ -149,24 +156,31 @@ describe('wallet status', () => {
     vi.stubGlobal('document', new EventTarget())
     vi.stubGlobal('addEventListener', vi.fn())
     vi.stubGlobal('removeEventListener', vi.fn())
+    const profile = { account: 'account', profileId: 'primary' }
+    const connected = (network: { chainId: string; networkName?: string; nodeUrl?: string } | null) => ({
+      session: { status: 'connected' as const, profile, profiles: [profile] as const, network },
+    })
+    const locked = (network: { chainId: string; networkName?: string; nodeUrl?: string } | null) => ({
+      session: { status: 'locked' as const, network },
+    })
     const node = (nodeUrl: string) => ({ chainId: 'dusk:0', networkName: 'Localnet', nodeUrl })
     const cases: [Partial<DuskWalletState>, number | null][] = [
-      [{ chainId: ' DUSK:0 ' }, 10_000],
-      [{ chainId: 'dusk:3' }, 1_000],
-      [{ chainId: 'dusk:3', accounts: [] }, 10_000],
-      [{ node: node('HTTP://LOCALHOST:18181///?ignored#fragment') }, 10_000],
-      [{ node: node('http://localhost:8080/'), accounts: [] }, 1_000],
-      [{ node: node('invalid') }, 10_000],
+      [connected({ chainId: ' DUSK:0 ' }), 10_000],
+      [connected({ chainId: 'dusk:3' }), 1_000],
+      [locked({ chainId: 'dusk:3' }), 10_000],
+      [connected(node('HTTP://LOCALHOST:18181///?ignored#fragment')), 10_000],
+      [locked(node('http://localhost:8080/')), 1_000],
+      [connected(node('invalid')), 10_000],
       // A dropped authorization keeps being checked; a disconnect the user chose does not.
-      [{ authorized: false }, 10_000],
-      [{ authorized: false, explicitlyDisconnected: true } as Partial<DuskWalletState>, null],
-      [{ installed: false, providerInfo: null }, null],
+      [{ session: { status: 'disconnected' } }, 10_000],
+      [{ session: { status: 'disconnected' }, explicitlyDisconnected: true } as Partial<DuskWalletState>, null],
+      [{ providers: [], selectedProvider: null, session: { status: 'disconnected' } }, null],
     ]
     try {
       for (const [overrides, expected] of cases) {
         interval.mockClear()
         WalletPolling({
-          walletState: walletState({ authorized: true, accounts: ['account'], ...overrides }),
+          walletState: walletState({ ...connected({ chainId: 'dusk:0' }), ...overrides }),
           walletDiscoveryReady: true,
           expectedChainId: 'dusk:0',
           expectedNodeUrl: 'http://localhost:18181/',

@@ -25,7 +25,7 @@ it('shows a connected wallet again after a brief loss of authorization, without 
       return null
     }),
   }
-  const wallet = createWalletSession(new DuskWallet({ provider: provider as unknown as DuskProvider, rememberLastUsedProvider: false, autoRefresh: false }))
+  const wallet = createWalletSession(new DuskWallet({ provider: provider as unknown as DuskProvider, storageKey: null, autoRefresh: false }))
   const connectKit = { wallet, open: vi.fn(), close: vi.fn(), subscribe: wallet.subscribe.bind(wallet), destroy: wallet.destroy.bind(wallet) }
   let label = ''
   function Header() {
@@ -62,7 +62,7 @@ it('also checks again when the page regains focus, but never after an explicit d
       return null
     }),
   }
-  const wallet = createWalletSession(new DuskWallet({ provider: provider as unknown as DuskProvider, rememberLastUsedProvider: false, autoRefresh: false }))
+  const wallet = createWalletSession(new DuskWallet({ provider: provider as unknown as DuskProvider, storageKey: null, autoRefresh: false }))
   const connectKit = { wallet, open: vi.fn(), close: vi.fn(), subscribe: wallet.subscribe.bind(wallet), destroy: wallet.destroy.bind(wallet) }
   let label = ''
   function Header() {

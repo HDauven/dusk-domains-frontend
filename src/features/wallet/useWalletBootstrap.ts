@@ -34,7 +34,7 @@ export function useWalletBootstrap({
       })
     })
     void wallet.ready()
-      .then(() => wallet.discoverProviders({ timeoutMs: 80 }))
+      .then(() => { wallet.discoverProviders() })
       .then(() => wallet.refresh())
       .then(() => {
         if (mounted) {

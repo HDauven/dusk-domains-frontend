@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { DuskWallet, isWebPopupProvider, type DuskProvider } from '@dusk/connect'
+import { createDuskNodeClient, DuskError, DuskWallet, isWebPopupProvider, type DuskProvider } from '@dusk/connect'
 import { POPUP_PROTOCOL_ID, POPUP_PROTOCOL_VERSION } from '@dusk/connect/popup'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { txStatusCopy, userFacingTxMessage } from '../../components/status/txStatus'
@@ -17,7 +17,8 @@ import {
   userFacingErrorMessage,
 } from '../../names/ui/errors'
 import { createWalletSession } from './walletSession'
-import { createWebWalletFallback, fetchDuskGasPrice, fetchDuskPublicBalance } from './webWalletFallback'
+import { walletProfileOf } from './walletStatus'
+import { createWebWalletFallback } from './webWalletFallback'
 
 const VALID_ACCOUNT = '22xN6hPNXDVcYor5kQHJ8iuXZ1d2h3TPy9aKKaEA6LkWdxcA4rgJKy8VQoGCdsTU4i4njGBKadwarwdyqNCRuZm6sX1zFbjkq2CtZTgPV2JwSW6f815dkwA3o3J41PikytS2'
 
@@ -25,15 +26,15 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('fetchDuskPublicBalance', () => {
+describe('connect 0.5.0 node client public balance and gas price reads', () => {
   it('reads u64 public balances from the Dusk node without losing precision', async () => {
     const fetchImpl = vi.fn(async () => new Response('{"balance":18446744073709551615,"nonce":4}', { status: 200 }))
-    const value = await fetchDuskPublicBalance(
-      'https://testnet.nodes.dusk.network',
-      VALID_ACCOUNT,
-      fetchImpl as unknown as typeof fetch,
-    )
-    expect(value).toBe('18446744073709551615')
+    const node = createDuskNodeClient({
+      baseUrl: 'https://testnet.nodes.dusk.network',
+      fetch: fetchImpl as unknown as typeof fetch,
+    })
+    const res = await node.getPublicBalance(VALID_ACCOUNT)
+    expect(res).toEqual({ value: '18446744073709551615', nonce: '4' })
     expect(fetchImpl).toHaveBeenCalledTimes(1)
     expect(String((fetchImpl.mock.calls[0] as unknown[])[0])).toBe(
       `https://testnet.nodes.dusk.network/on/account:${VALID_ACCOUNT}/status`,
@@ -54,39 +55,53 @@ describe('fetchDuskPublicBalance', () => {
       '{"nonce":1}',
     ]) {
       const fetchImpl = vi.fn(async () => new Response(body, { status: 200 }))
-      await expect(fetchDuskPublicBalance('https://testnet.nodes.dusk.network', VALID_ACCOUNT, fetchImpl as unknown as typeof fetch))
-        .rejects.toThrow('Could not read the wallet public balance.')
+      const node = createDuskNodeClient({
+        baseUrl: 'https://testnet.nodes.dusk.network',
+        fetch: fetchImpl as unknown as typeof fetch,
+      })
+      await expect(node.getPublicBalance(VALID_ACCOUNT)).rejects.toThrow()
     }
 
     const okFetch = vi.fn(async () => new Response('{"balance":1}', { status: 200 }))
+    const okNode = createDuskNodeClient({
+      baseUrl: 'https://testnet.nodes.dusk.network',
+      fetch: okFetch as unknown as typeof fetch,
+    })
     for (const badAccount of ['not-valid-0OIl', 'abc']) {
-      await expect(fetchDuskPublicBalance('https://testnet.nodes.dusk.network', badAccount, okFetch as unknown as typeof fetch))
-        .rejects.toThrow('Dusk account is not valid.')
+      await expect(okNode.getPublicBalance(badAccount)).rejects.toThrow()
     }
     expect(okFetch).not.toHaveBeenCalled()
 
-    // Non-2xx status must reject even if the body happens to contain a valid balance payload.
     const failFetch = vi.fn(async () => new Response('{"balance":100}', { status: 503 }))
-    await expect(fetchDuskPublicBalance('https://testnet.nodes.dusk.network', VALID_ACCOUNT, failFetch as unknown as typeof fetch))
-      .rejects.toThrow('Could not read the wallet public balance.')
+    const failNode = createDuskNodeClient({
+      baseUrl: 'https://testnet.nodes.dusk.network',
+      fetch: failFetch as unknown as typeof fetch,
+    })
+    await expect(failNode.getPublicBalance(VALID_ACCOUNT)).rejects.toThrow()
   })
-})
 
-describe('fetchDuskGasPrice', () => {
   it('reads u64 mempool gas-price stats from the node and rejects malformed or HTTP-error responses', async () => {
     const fetchImpl = vi.fn(async () => new Response('{"average":2,"max":18446744073709551615,"median":3,"min":1}', { status: 200 }))
-    await expect(fetchDuskGasPrice('https://testnet.nodes.dusk.network', { maxTransactions: 50 }, fetchImpl as unknown as typeof fetch))
-      .resolves.toEqual({ average: '2', max: '18446744073709551615', median: '3', min: '1' })
+    const node = createDuskNodeClient({
+      baseUrl: 'https://testnet.nodes.dusk.network',
+      fetch: fetchImpl as unknown as typeof fetch,
+    })
+    await expect(node.getGasPrice({ maxTransactions: 50 })).resolves.toEqual({
+      average: '2',
+      max: '18446744073709551615',
+      median: '3',
+      min: '1',
+    })
     expect(String((fetchImpl.mock.calls[0] as unknown[])[0])).toBe('https://testnet.nodes.dusk.network/on/blocks/gas-price')
     expect((fetchImpl.mock.calls[0] as unknown[])[1]).toMatchObject({ method: 'POST', body: '50' })
 
     const badStatus = vi.fn(async () => new Response('{"average":1,"max":1,"median":1,"min":1}', { status: 502 }))
-    await expect(fetchDuskGasPrice('https://testnet.nodes.dusk.network', undefined, badStatus as unknown as typeof fetch))
-      .rejects.toThrow('Could not read the network gas price.')
+    await expect(createDuskNodeClient({ baseUrl: 'https://testnet.nodes.dusk.network', fetch: badStatus as unknown as typeof fetch }).getGasPrice())
+      .rejects.toThrow()
 
     const badBody = vi.fn(async () => new Response('{"average":1.5,"max":1,"median":1,"min":1}', { status: 200 }))
-    await expect(fetchDuskGasPrice('https://testnet.nodes.dusk.network', undefined, badBody as unknown as typeof fetch))
-      .rejects.toThrow('Could not read the network gas price.')
+    await expect(createDuskNodeClient({ baseUrl: 'https://testnet.nodes.dusk.network', fetch: badBody as unknown as typeof fetch }).getGasPrice())
+      .rejects.toThrow()
   })
 })
 
@@ -154,39 +169,7 @@ describe('runtimeWebWallet', () => {
 })
 
 describe('createWebWalletFallback', () => {
-  it('preserves web popup provider identity and fails closed on dusk_getPublicBalance when disconnected', async () => {
-    const detail = createWebWalletFallback({
-      chainId: 'dusk:2',
-      nodeUrl: 'https://testnet.nodes.dusk.network',
-      connectUrl: 'https://apps.testnet.dusk.network/wallet/connect.html',
-    })
-    expect(detail).not.toBeNull()
-    expect(detail!.info.transport).toBe('web')
-    expect(isWebPopupProvider(detail!.provider)).toBe(true)
-    await expect(detail!.provider.request({ method: 'dusk_getPublicBalance' })).rejects.toMatchObject({
-      code: 4100,
-    })
-    await expect(detail!.provider.request({ method: 'dusk_estimateGas', params: {} })).rejects.toMatchObject({
-      code: 4900,
-    })
-    detail!.destroy()
-
-    // Unactivated lazy provider also fails closed on balance and gas estimation without calling the node.
-    const lazyFetch = vi.fn()
-    const lazy = createWebWalletFallback({
-      chainId: 'dusk:2',
-      nodeUrl: 'https://testnet.nodes.dusk.network',
-      connectUrl: 'https://apps.testnet.dusk.network/wallet/connect.html',
-      fetchImpl: lazyFetch as unknown as typeof fetch,
-      lazyActivate: true,
-    })!
-    await expect(lazy.provider.request({ method: 'dusk_getPublicBalance' })).rejects.toMatchObject({ code: 4100 })
-    await expect(lazy.provider.request({ method: 'dusk_estimateGas', params: {} })).rejects.toMatchObject({ code: 4100 })
-    expect(lazyFetch).not.toHaveBeenCalled()
-    lazy.destroy()
-  })
-
-  it('defers window listener registration under lazyActivate and aborts pending blocked popups on destroy', async () => {
+  it('preserves web popup provider identity, keeps zero message listeners when idle, and aborts blocked popups on destroy', async () => {
     const listeners = new Set<(event: unknown) => void>()
     const hostWin = {
       location: { origin: 'https://testnet.dusk.domains' },
@@ -208,19 +191,15 @@ describe('createWebWalletFallback', () => {
     }))
 
     const detail = createWebWalletFallback({
-      chainId: 'dusk:2',
-      nodeUrl: 'https://testnet.nodes.dusk.network',
       connectUrl: 'https://apps.testnet.dusk.network/wallet/connect.html',
       onPopupBlocked,
       windowRef: hostWin,
-      lazyActivate: true,
     })!
 
-    // No listener registered until activate() runs.
+    expect(detail.info.transport).toBe('web')
+    expect(isWebPopupProvider(detail.provider)).toBe(true)
+    // Zero window message listeners registered while idle (session-scoped listener attachment in @dusk/connect 0.5.0).
     expect(listeners.size).toBe(0)
-    detail.activate()
-    detail.activate()
-    expect(listeners.size).toBe(1)
 
     const pending = detail.provider.request({ method: 'dusk_requestProfiles' })
     await vi.waitFor(() => expect(onPopupBlocked).toHaveBeenCalledTimes(1))
@@ -228,10 +207,10 @@ describe('createWebWalletFallback', () => {
     detail.destroy()
     expect(listeners.size).toBe(0)
     expect(aborted).toBe(true)
-    await expect(pending).rejects.toMatchObject({ data: { reason: 'provider_destroyed' } })
+    await expect(pending).rejects.toMatchObject({ reason: 'disconnected', data: { reason: 'provider_destroyed' } })
   })
 
-  it('answers dusk_getPublicBalance and dusk_estimateGas from the node on the expected chain and rejects wrong or null chain', async () => {
+  it('answers dusk_getPublicBalance and dusk_estimateGas via DuskWallet node fallback on expected chain and fails closed on disconnected, wrong, or null chain', async () => {
     const fetchImpl = vi.fn(async (url: URL | string) => {
       if (String(url).endsWith('/on/blocks/gas-price')) {
         return new Response('{"average":2,"max":5,"median":3,"min":1}', { status: 200 })
@@ -300,21 +279,32 @@ describe('createWebWalletFallback', () => {
     } as unknown as Window
 
     const detail = createWebWalletFallback({
-      chainId: 'dusk:2',
-      nodeUrl: 'https://testnet.nodes.dusk.network',
       connectUrl: 'https://apps.testnet.dusk.network/wallet/connect.html',
-      fetchImpl: fetchImpl as unknown as typeof fetch,
       windowRef: hostWin,
     })!
+    const wallet = new DuskWallet({
+      providers: [detail],
+      nodeUrl: 'https://testnet.nodes.dusk.network',
+      expectedChainId: 'dusk:2',
+      fetch: fetchImpl as unknown as typeof fetch,
+      autoRefresh: false,
+      storageKey: null,
+    })
 
     try {
-      await detail.provider.request({ method: 'dusk_requestProfiles' })
+      // Disconnected fails closed with 4100 without touching the node.
+      await expect(wallet.request('dusk_getPublicBalance')).rejects.toMatchObject({ code: 4100 })
+      await expect(wallet.request('dusk_estimateGas', {})).rejects.toMatchObject({ code: 4100 })
+      expect(fetchImpl).not.toHaveBeenCalled()
+
+      await wallet.connect()
       expect(openSpy).toHaveBeenCalledTimes(1)
 
-      await expect(detail.provider.request({ method: 'dusk_getPublicBalance' })).resolves.toEqual({
+      await expect(wallet.request('dusk_getPublicBalance')).resolves.toEqual({
         value: '42000000000',
+        nonce: '1',
       })
-      await expect(detail.provider.request({ method: 'dusk_estimateGas', params: {} })).resolves.toEqual({
+      await expect(wallet.request('dusk_estimateGas', {})).resolves.toEqual({
         average: '2',
         max: '5',
         median: '3',
@@ -324,24 +314,17 @@ describe('createWebWalletFallback', () => {
       expect(fetchImpl).toHaveBeenCalledTimes(2)
 
       returnedChainId = 'dusk:1'
-      await detail.provider.request({ method: 'dusk_requestProfiles' })
-      await expect(detail.provider.request({ method: 'dusk_getPublicBalance' })).rejects.toMatchObject({
-        code: 4900,
-      })
-      await expect(detail.provider.request({ method: 'dusk_estimateGas', params: {} })).rejects.toMatchObject({
-        code: 4900,
-      })
+      await wallet.connect()
+      await expect(wallet.request('dusk_getPublicBalance')).rejects.toMatchObject({ code: 4900 })
+      await expect(wallet.request('dusk_estimateGas', {})).rejects.toMatchObject({ code: 4900 })
 
       returnedChainId = null
-      await detail.provider.request({ method: 'dusk_requestProfiles' })
-      await expect(detail.provider.request({ method: 'dusk_getPublicBalance' })).rejects.toMatchObject({
-        code: 4900,
-      })
-      await expect(detail.provider.request({ method: 'dusk_estimateGas', params: {} })).rejects.toMatchObject({
-        code: 4900,
-      })
+      await wallet.connect()
+      await expect(wallet.request('dusk_getPublicBalance')).rejects.toMatchObject({ code: 4900 })
+      await expect(wallet.request('dusk_estimateGas', {})).rejects.toMatchObject({ code: 4900 })
       expect(fetchImpl).toHaveBeenCalledTimes(2)
     } finally {
+      wallet.destroy()
       detail.destroy()
     }
   })
@@ -375,25 +358,20 @@ describe('walletSession shielded-address enrichment and refresh race cap', () =>
       },
       off(event, fn) { handlers.get(event)?.delete(fn) },
     }
-    const base = new DuskWallet({ provider, autoRefresh: false, rememberLastUsedProvider: false })
+    const base = new DuskWallet({ provider, autoRefresh: false, storageKey: null })
     const session = createWalletSession(base)
     try {
       await session.refresh()
       const genBefore = session.state.generation
       await expect(session.requestShieldedAddress({ account: 'A' })).resolves.toBe('3vShielded1')
       expect(session.state.generation).toBe(genBefore)
-      expect(session.state.selectedProfile?.shieldedAddress).toBe('3vShielded1')
+      expect(walletProfileOf(session.state)?.shieldedAddress).toBe('3vShielded1')
 
       // Unsolicited profilesChanged with a shieldedAddress (no request in flight) still invalidates.
       emit('profilesChanged', [{ account: 'A', profileId: 'primary', shieldedAddress: '3vUnsolicited' }])
       expect(session.state.generation).toBeGreaterThan(genBefore)
       await session.refresh()
 
-      // Each identity/enrichment guard must reject when violated during an in-flight shielded request:
-      // 1) Different account EVEN WITH a shieldedAddress
-      // 2) Same account with different profileId WITH a shieldedAddress
-      // 3) Same account and profileId WITHOUT a shieldedAddress
-      // 4) Same account and profileId with a whitespace-only shieldedAddress
       const origRequest = provider.request
       const invalidCases: Array<Array<{ account: string; profileId: string; shieldedAddress?: string }>> = [
         [{ account: 'B', profileId: 'primary', shieldedAddress: '3vOtherAccount' }],
@@ -404,10 +382,9 @@ describe('walletSession shielded-address enrichment and refresh race cap', () =>
       for (const nextProfiles of invalidCases) {
         profiles = [{ account: 'A', profileId: 'primary' }]
         provider.request = origRequest
-        // Drain any event-triggered refresh from the prior iteration, then refresh cleanly to {A, primary}.
         await session.refresh()
         await session.refresh()
-        expect(session.state.selectedProfile).toEqual({ account: 'A', profileId: 'primary' })
+        expect(walletProfileOf(session.state)).toEqual({ account: 'A', profileId: 'primary' })
         const genCase = session.state.generation
         provider.request = async <T>(args: { method: string }): Promise<T> => {
           if (args.method === 'dusk_requestShieldedAddress') {
@@ -504,27 +481,23 @@ describe('walletSession shielded-address enrichment and refresh race cap', () =>
     } as unknown as Window
 
     const fallback = createWebWalletFallback({
-      chainId: 'dusk:2',
-      nodeUrl: 'https://testnet.nodes.dusk.network',
       connectUrl: 'https://apps.testnet.dusk.network/wallet/connect.html',
       windowRef: hostWin,
     })!
     const base = new DuskWallet({
-      provider: fallback.provider,
-      providerInfo: fallback.info,
+      providers: [fallback],
       autoRefresh: false,
-      rememberLastUsedProvider: false,
+      storageKey: null,
     })
     const session = createWalletSession(base, { destroy: fallback.destroy })
     try {
-      // session.prepareGesture() must delegate directly to the web popup provider.
       expect(session.prepareGesture()).toBe(true)
       expect(hostWin.open).toHaveBeenCalledTimes(1)
       await session.connect()
       const genAfterConnect = session.state.generation
       await expect(session.requestShieldedAddress({ account: VALID_ACCOUNT })).resolves.toBe('3vPopupShielded')
       expect(session.state.generation).toBe(genAfterConnect)
-      expect(session.state.selectedProfile?.shieldedAddress).toBe('3vPopupShielded')
+      expect(walletProfileOf(session.state)?.shieldedAddress).toBe('3vPopupShielded')
     } finally {
       session.destroy()
     }
@@ -534,25 +507,20 @@ describe('walletSession shielded-address enrichment and refresh race cap', () =>
     let calls = 0
     const fakeBase = {
       state: {
-        installed: true,
-        authorized: false,
-        accounts: [],
-        profiles: [],
-        chainId: null,
-        selectedAddress: null,
-        selectedProfile: null,
-        availableProviders: [],
-        providerId: null,
-        providerInfo: null,
-        node: null,
+        ready: true,
+        providers: [],
+        selectedProvider: null,
+        preferredProviderMissing: false,
+        session: { status: 'disconnected' as const },
+        capabilities: null,
       },
       provider: null,
       subscribe: () => () => {},
       ready: async () => {},
-      discoverProviders: async () => [],
+      discoverProviders: () => {},
       refresh: async () => {
         calls++
-        throw Object.assign(new Error('Wallet session changed during request'), { data: { reason: 'session_changed' } })
+        throw new DuskError('session_changed', 'Wallet session changed during request')
       },
       destroy: () => {},
     } as unknown as DuskWallet
@@ -561,7 +529,6 @@ describe('walletSession shielded-address enrichment and refresh race cap', () =>
     expect(calls).toBe(9)
     session.destroy()
 
-    // Mixed race: alternating network_changed throws and stale/invalidated reads must stay bounded.
     const handlers = new Map<string, Set<(payload?: unknown) => void>>()
     const emit = (event: string, payload?: unknown) => handlers.get(event)?.forEach(fn => fn(payload))
     let mixedCalls = 0
@@ -580,11 +547,11 @@ describe('walletSession shielded-address enrichment and refresh race cap', () =>
       },
       off(event, fn) { handlers.get(event)?.delete(fn) },
     }
-    const base = new DuskWallet({ provider, autoRefresh: false, rememberLastUsedProvider: false })
+    const base = new DuskWallet({ provider, autoRefresh: false, storageKey: null })
     vi.spyOn(base, 'refresh').mockImplementation(async () => {
       mixedCalls++
       if (mixedCalls % 2 === 1) {
-        throw Object.assign(new Error('Wallet network changed during refresh'), { data: { reason: 'network_changed' } })
+        throw new DuskError('network_changed', 'Wallet network changed during refresh')
       }
       emit('chainChanged', `dusk:${mixedCalls}`)
       return base.state
@@ -597,7 +564,6 @@ describe('walletSession shielded-address enrichment and refresh race cap', () =>
       mixedSession.destroy()
     }
 
-    // Stale-only race: continuous invalidations without thrown errors also cap at 9 reads and recover later.
     const staleHandlers = new Map<string, Set<(payload?: unknown) => void>>()
     const emitStale = (event: string, payload?: unknown) => staleHandlers.get(event)?.forEach(fn => fn(payload))
     let staleCalls = 0
@@ -617,28 +583,29 @@ describe('walletSession shielded-address enrichment and refresh race cap', () =>
       },
       off(event, fn) { staleHandlers.get(event)?.delete(fn) },
     }
-    const staleBase = new DuskWallet({ provider: staleProvider, autoRefresh: false, rememberLastUsedProvider: false })
+    const staleBase = new DuskWallet({ provider: staleProvider, autoRefresh: false, storageKey: null })
     vi.spyOn(staleBase, 'refresh').mockImplementation(async () => {
       staleCalls++
       if (keepInvalidating) emitStale('chainChanged', `dusk:${staleCalls}`)
+      const profile = { account: 'A', profileId: 'primary' }
       return {
         ...staleBase.state,
-        authorized: true,
-        chainId: 'dusk:2',
-        profiles: [{ account: 'A', profileId: 'primary' }],
-        accounts: ['A'],
-        selectedProfile: { account: 'A', profileId: 'primary' },
-        selectedAddress: 'A',
+        session: {
+          status: 'connected' as const,
+          profile,
+          profiles: [profile] as const,
+          network: { chainId: 'dusk:2' },
+        },
       }
     })
     const staleSession = createWalletSession(staleBase)
     try {
       await staleSession.refresh()
       expect(staleCalls).toBe(9)
-      expect(staleSession.state.selectedAddress).toBeNull()
+      expect(walletProfileOf(staleSession.state)).toBeNull()
       keepInvalidating = false
       await staleSession.refresh()
-      expect(staleSession.state.selectedAddress).toBe('A')
+      expect(walletProfileOf(staleSession.state)?.account).toBe('A')
     } finally {
       staleSession.destroy()
     }

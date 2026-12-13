@@ -14,10 +14,11 @@ export function clearClaimOwner() {
 }
 
 export function rememberClaimOwner(state: DuskWalletState) {
-  if (!state.authorized || !state.selectedProfile || !state.chainId) return
-  const account = state.selectedProfile.account
+  if (state.session.status !== 'connected' || !state.session.network?.chainId) return
+  const account = state.session.profile.account
+  const chainId = state.session.network.chainId
   const principal = contractPrincipalFromWalletAccount(account)
   try {
-    globalThis.sessionStorage?.setItem(`${prefix}${state.chainId}`, principal.ok ? principal.principal : account)
+    globalThis.sessionStorage?.setItem(`${prefix}${chainId}`, principal.ok ? principal.principal : account)
   } catch { /* Keep connected claims available without storage. */ }
 }

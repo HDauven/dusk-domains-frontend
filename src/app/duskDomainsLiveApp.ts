@@ -1,7 +1,8 @@
 import { ContractRefusedError, createClientFromManifest, contractId, WriteBalanceError, type ContractRole, type FrozenCall, type FrozenClient, type LensFallback, type VerificationCache } from '@duskdomains/sdk'
 import { createDuskDomainsConnectApp } from '@duskdomains/sdk/connect-app'
 import type { DuskWallet } from '@dusk/connect'
-import { createSessionWriteWallet } from '../features/wallet/sessionWriteWallet'
+import { WalletSessionChangedError } from '../features/wallet/walletSession'
+import { walletChainIdOf, walletConnectionStatus, walletProfileOf } from '../features/wallet/walletStatus'
 import type { DuskWalletLike } from '../features/wallet/walletSessionTypes'
 import { roles } from '../names/config'
 import { configuredReleaseManifest } from '../names/releaseManifest'
@@ -191,7 +192,7 @@ export function createDuskDomainsLiveApp(options: {
   }
   const names: DuskConnectAppLike = {
     get chainId() {
-      return options.wallet.state.chainId ?? undefined
+      return walletChainIdOf(options.wallet.state) || undefined
     },
     get client() {
       return client()
@@ -206,7 +207,7 @@ export function createDuskDomainsLiveApp(options: {
       throw new Error('Use FrozenClient for canonical reads')
     },
     async prepareIntent(request, name) {
-      const account = options.session.state.selectedProfile?.account
+      const account = walletProfileOf(options.session.state)?.account
       if (!account) throw new Error('Connect your wallet')
       return prepareFrozenCall(await client(), request, name, account)
     },
@@ -215,29 +216,50 @@ export function createDuskDomainsLiveApp(options: {
       const call = frozenPayload(params.args)
       await verifyTarget(c, call)
       const prepared = await signing(c, () => createDuskDomainsConnectApp(options.wallet, c.release).prepare(call))
-      const balance = await options.wallet.getPublicBalance()
+      let balance: { value?: string } | null
+      try {
+        balance = await options.wallet.getPublicBalance()
+      } catch {
+        balance = null
+      }
       const funds = checkPublicBalanceForWrite({ balanceLux: balance?.value, prepared, followedBy: params.followedBy, action: params.functionName })
       if (!funds.ok) throw new WriteBalanceError(funds)
       return prepared
     },
     async writeContract(params) {
-      const wallet = createSessionWriteWallet(
-        options.wallet,
-        options.session,
-        config.chainId,
-        config.nodeUrl,
-        params.display,
-      )
-      try {
-        const c = await client()
-        const call = frozenPayload(params.args)
-        await verifyTarget(c, call)
-        return await signing(c, () => createDuskDomainsConnectApp(wallet, c.release, {
-          gasPrice: params.gas?.price === undefined ? undefined : BigInt(params.gas.price),
-        }).submit(call))
-      } finally {
-        wallet.destroy()
+      const startedProvider = options.wallet.provider
+      const profile = walletProfileOf(options.session.state)
+      const generation = options.session.state.generation
+      const checkSession = () => {
+        const st = options.session.state
+        const liveProfile = walletProfileOf(st)
+        if (!startedProvider || options.wallet.provider !== startedProvider || st.generation !== generation || st.explicitlyDisconnected
+          || walletConnectionStatus(st, true, config.chainId, config.chainId === 'dusk:0' ? config.nodeUrl : '') !== 'connected'
+          || walletChainIdOf(st) !== config.chainId.trim().toLowerCase()
+          || !profile || liveProfile?.account !== profile.account || liveProfile?.profileId !== profile.profileId) {
+          throw new WalletSessionChangedError()
+        }
       }
+      checkSession()
+      const expected = { account: profile!.account, chainId: config.chainId }
+      const scopedWallet = {
+        request: (method: string, reqParams?: unknown) => {
+          if (method === 'dusk_sendTransaction') {
+            checkSession()
+            const wireParams = params.display && reqParams && typeof reqParams === 'object'
+              ? { ...(reqParams as Record<string, unknown>), display: params.display }
+              : reqParams
+            return options.wallet.request(method, wireParams, expected)
+          }
+          return options.wallet.request(method, reqParams)
+        },
+      }
+      const c = await client()
+      const call = frozenPayload(params.args)
+      await verifyTarget(c, call)
+      return await signing(c, () => createDuskDomainsConnectApp(scopedWallet, c.release, {
+        gasPrice: params.gas?.price === undefined ? undefined : BigInt(params.gas.price),
+      }).submit(call))
     },
   }
   return { names }

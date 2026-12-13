@@ -44,7 +44,10 @@ export function useAppCoreRuntimes(env: DuskDomainsRuntimeEnv) {
     submitNameWrite,
     walletSession,
   } = walletRuntime
-  const registrationState = useRegistrationAppState(`${walletRuntime.walletState.generation}:${walletRuntime.walletState.providerId}:${walletRuntime.walletState.chainId}:${walletRuntime.walletState.selectedProfile?.profileId}:${walletRuntime.selectedAddress}`,
+  const session = walletRuntime.walletState.session
+  const sessionChain = session && session.status !== 'disconnected' ? session.network?.chainId ?? '' : ''
+  const sessionProfileId = session?.status === 'connected' ? session.profile.profileId : ''
+  const registrationState = useRegistrationAppState(`${walletRuntime.walletState.generation}:${walletRuntime.walletState.selectedProvider?.uuid ?? ''}:${sessionChain}:${sessionProfileId}:${walletRuntime.selectedAddress}`,
     walletRuntime.selectedAddress)
   const searchState = useSearchAppState(`${runtimeConfig.chainId}:${walletRuntime.selectedAddress}`,
     () => ({ route: openingRoute(), indexed: Boolean(indexerClient) }))

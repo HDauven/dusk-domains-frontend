@@ -1,4 +1,4 @@
-import { WalletSessionChangedError } from '../wallet/sessionWriteWallet'
+import { WalletSessionChangedError } from '../wallet/walletSession'
 import type { Dispatch, SetStateAction } from 'react'
 import type { SubmitNameWrite } from '../../app/useDuskDomainWriter'
 import type { LiveWritePreflight } from '../../app/useLiveWritePreflight'
