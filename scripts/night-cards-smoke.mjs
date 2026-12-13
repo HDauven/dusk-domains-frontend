@@ -54,7 +54,7 @@ try {
           network: { label: 'Local', tone: 'local' }, launchLinks: {}, runtimeNotice: null,
           skyNames: [{ label: name, node }],
           navigation: { mainView: 'search', onMainViewChange: noop, onOpenName: noop, onSearchHome: noop, pendingReservationCount: 0, searching: true },
-          wallet: { onOpenWallet: noop, walletState: { accounts: [] }, walletStatus: 'disconnected' },
+          wallet: { onOpenWallet: noop, walletState: { session: { status: 'disconnected' } }, walletStatus: 'disconnected' },
         }, el(SearchWorkspace, {
           search: { checked: true, resultReady: true, loading: false, query: name, onCheckAvailability: noop, onQueryChange: noop },
           result: {

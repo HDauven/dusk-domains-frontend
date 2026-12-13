@@ -196,7 +196,7 @@ export async function checkUiSystem(page) {
       },
       wallet: {
         onOpenWallet: noop,
-        walletState: { accounts: [] },
+        walletState: { session: { status: 'disconnected' } },
         walletStatus: 'disconnected',
       },
     },

@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import {
   DUSK_ANNOUNCE_PROVIDER_EVENT, DUSK_REQUEST_PROVIDER_EVENT, DUSK_SELECTED_PROVIDER_STORAGE_KEY,
-  DEFAULT_WEB_WALLET_RDNS, type DuskWalletState,
+  DEFAULT_WEB_WALLET_RDNS, DuskError, type DuskWalletState,
 } from '@dusk/connect'
 import { POPUP_PROTOCOL_ID, POPUP_PROTOCOL_VERSION } from '@dusk/connect/popup'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -242,6 +242,7 @@ it.each([
   { code: 4001, calls: 1, data: { reason: 'wallet_closed' }, rejectedMessage: POPUP_CLOSED_EARLY_MESSAGE },
   { code: 4900, calls: 1, data: { reason: 'popup_reloaded' } },
   { code: 4900, calls: 1, data: { reason: 'opener_unreachable' } },
+  { error: new DuskError('context_changed', 'context changed', { code: 4900 }), calls: 1 },
   { code: -32603, calls: 1, data: { sent: false } },
   { code: -32002, calls: 1 },
   { code: 4100, calls: 1, transport: 'web' as const, rdns: 'com.custom.web' },
@@ -249,14 +250,14 @@ it.each([
   { code: 4900, calls: 0, data: { reason: 'outcome_unknown' } },
   { code: 4900, calls: 0, data: { reason: 'request_timeout' } },
 ])('onNotBroadcast for %j', async ({
-  code, calls, data, rejectedMessage, rdns = DEFAULT_WEB_WALLET_RDNS, transport = 'web',
+  code, calls, data, error, rejectedMessage, rdns = DEFAULT_WEB_WALLET_RDNS, transport = 'web',
 }) => {
   const selectedProvider = { uuid: 'p1', name: 'Wallet', rdns, icon: '', transport }
   const state: DuskWalletState = {
     ready: true, providers: [selectedProvider], selectedProvider, preferredProviderMissing: false, capabilities: null,
     session: { status: 'connected', profile, profiles: [profile], network: { chainId } },
   }
-  const writeContract = vi.fn().mockRejectedValue(Object.assign(new Error('wallet error'), { code, data }))
+  const writeContract = vi.fn().mockRejectedValue(error ?? Object.assign(new Error('wallet error'), { code, data }))
   const contracts = createDuskDomainsRuntimeConfig({}).contracts
   let writer!: ReturnType<typeof useDuskDomainWriter>
   function Probe() {

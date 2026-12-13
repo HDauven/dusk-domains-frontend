@@ -195,7 +195,7 @@ export async function checkNetworkFreshness(page) {
       },
       wallet: {
         onOpenWallet: noop,
-        walletState: { accounts: [] },
+        walletState: { session: { status: 'disconnected' } },
         walletStatus: 'disconnected',
       },
     }, React.createElement(MarketplaceView, {
