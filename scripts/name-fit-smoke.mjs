@@ -157,7 +157,7 @@ export async function checkNameFit(page, screenshotDir) {
         },
         wallet: {
           onOpenWallet: noop,
-          walletState: { accounts: [] },
+          walletState: { session: { status: 'disconnected' } },
           walletStatus: 'connected',
         },
       }, el('div', { 'data-name-fit-view': `${view}-${index}` }, content)))

@@ -1,4 +1,4 @@
-import { WalletSessionChangedError } from '../wallet/sessionWriteWallet'
+import { WalletSessionChangedError } from '../wallet/walletSession'
 import { waitForCommitmentBlock } from '../../app/commitmentBlocks'
 import {
   storeCommitRequest,

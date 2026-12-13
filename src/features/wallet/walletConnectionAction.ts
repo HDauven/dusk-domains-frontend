@@ -1,16 +1,18 @@
 import type { DuskConnectOptions } from '../../names/internal'
-import type { WalletConnectionStatus } from './walletStatus'
+import { walletProviderChoices, type WalletConnectionStatus } from './walletStatus'
 import type { DuskWalletLike } from './walletSessionTypes'
 
-type RefreshWalletStatus = () => Promise<unknown>
+type RefreshWalletStatus = () => Promise<WalletConnectionStatus>
 
 const networkSwitchRefreshAttempts = 8
 const networkSwitchRefreshDelayMs = 250
 
-export type WalletConnectionActionArgs = {
+type WalletConnectionActionArgs = {
   connectOptions?: DuskConnectOptions
   expectedChainId: string
   expectedNodeUrl?: string
+  gesturePrepared?: boolean
+  providerId?: string
   refreshWalletConnectionState: RefreshWalletStatus
   refreshWalletSessionState: RefreshWalletStatus
   wallet: DuskWalletLike
@@ -20,64 +22,43 @@ export async function performWalletConnectionAction({
   connectOptions,
   expectedChainId,
   expectedNodeUrl = '',
+  gesturePrepared = false,
+  providerId,
   refreshWalletConnectionState,
   refreshWalletSessionState,
   wallet,
 }: WalletConnectionActionArgs) {
-  const status = walletStatusFromUnknown(await refreshWalletConnectionState())
-
-  if (status === 'wrong-network' && (expectedNodeUrl || expectedChainId) && wallet.switchChain) {
-    await wallet.switchChain(expectedNodeUrl ? { nodeUrl: expectedNodeUrl } : { chainId: expectedChainId })
-    if (await waitForExpectedWalletNetwork(refreshWalletSessionState) === 'wrong-network') throw new Error('Your wallet is still on another network. Switch networks and try again.')
-    return { openModal: false }
+  // Explicit choices must reach connect in the original click, before any async discovery.
+  let status = providerId ? 'disconnected' : await refreshWalletConnectionState()
+  if (status === 'connected') {
+    if (gesturePrepared) wallet.closePreparedPopup?.()
+    return { openModal: true }
   }
-
-  if (status === 'wrong-network') throw new Error('Switch your wallet to this app’s network, then try again.')
-  if (status === 'connected') return { openModal: true }
-  if (status === 'missing' || !wallet.connect) throw new Error('No wallet found. Install or enable Dusk Wallet, then try again.')
-  await wallet.connect(connectOptions)
-  const connected = walletStatusFromUnknown(await refreshWalletSessionState())
-  if (connected === 'wrong-network') {
-    if (!wallet.switchChain) throw new Error('Switch your wallet to this app’s network, then try again.')
-    await wallet.switchChain(expectedNodeUrl ? { nodeUrl: expectedNodeUrl } : { chainId: expectedChainId })
-    if (await waitForExpectedWalletNetwork(refreshWalletSessionState) === 'wrong-network') {
-      throw new Error('Your wallet is still on another network. Switch networks and try again.')
+  if (status !== 'wrong-network') {
+    if (status === 'missing' || !wallet.connect) {
+      if (gesturePrepared) wallet.closePreparedPopup?.()
+      throw new Error('No wallet found. Install or enable Dusk Wallet, then try again.')
     }
+    if (!providerId && (!gesturePrepared || !wallet.state.selectedProvider) && walletProviderChoices(wallet.state).length) {
+      if (gesturePrepared) wallet.closePreparedPopup?.()
+      return { openModal: true }
+    }
+    await wallet.connect(providerId ? { ...connectOptions, providerId } : connectOptions)
+    status = await refreshWalletSessionState()
+    // Web popups spend their user gesture on connect; keep the dialog open on "Switch network"
+    // so the user's click opens the switch popup without hitting the browser popup blocker.
+    if (status === 'wrong-network' && wallet.state.selectedProvider?.transport === 'web') {
+      return { openModal: true }
+    }
+  }
+  if (status === 'wrong-network') {
+    if (!wallet.switchChain || (!expectedNodeUrl && !expectedChainId)) throw new Error('Switch your wallet to this app’s network, then try again.')
+    await wallet.switchChain(expectedNodeUrl ? { nodeUrl: expectedNodeUrl } : { chainId: expectedChainId })
+    for (let attempt = 0; attempt < networkSwitchRefreshAttempts; attempt++) {
+      if (attempt) await new Promise(resolve => setTimeout(resolve, networkSwitchRefreshDelayMs))
+      if (await refreshWalletSessionState() !== 'wrong-network') return { openModal: false }
+    }
+    throw new Error('Your wallet is still on another network. Switch networks and try again.')
   }
   return { openModal: false }
 }
-
-async function waitForExpectedWalletNetwork(refreshWalletSessionState: RefreshWalletStatus) {
-  let lastStatus: WalletConnectionStatus | null = null
-
-  for (let attempt = 0; attempt < networkSwitchRefreshAttempts; attempt += 1) {
-    lastStatus = walletStatusFromUnknown(await refreshWalletSessionState())
-    if (lastStatus && lastStatus !== 'wrong-network') return lastStatus
-    if (attempt < networkSwitchRefreshAttempts - 1) {
-      await delay(networkSwitchRefreshDelayMs)
-    }
-  }
-
-  return lastStatus
-}
-
-function delay(ms: number) {
-  return new Promise((resolve) => {
-    globalThis.setTimeout(resolve, ms)
-  })
-}
-
-function walletStatusFromUnknown(value: unknown): WalletConnectionStatus | null {
-  return typeof value === 'string' && walletStatuses.has(value as WalletConnectionStatus)
-    ? value as WalletConnectionStatus
-    : null
-}
-
-const walletStatuses = new Set<WalletConnectionStatus>([
-  'detecting',
-  'missing',
-  'disconnected',
-  'locked',
-  'wrong-network',
-  'connected',
-])

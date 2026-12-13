@@ -3,11 +3,12 @@ import type { DuskConnectOptions, DuskProfile, DuskWalletState, SwitchChainParam
 export type DuskWalletLike = {
   state: DuskWalletState & { explicitlyDisconnected?: boolean; generation?: number }
   connect?: (options?: DuskConnectOptions) => Promise<DuskProfile[]>
-  requestShieldedAddress?: (params?: { account?: string; reason?: string; label?: string }) => Promise<string>
+  disconnect?: () => Promise<unknown>
   switchChain?: (params: SwitchChainParams) => Promise<unknown>
-  ready: () => Promise<unknown>
   refresh: () => Promise<unknown>
-  discoverProviders: (options?: { timeoutMs?: number }) => Promise<unknown>
+  discoverProviders: () => void
+  prepareGesture?: (options?: { providerId?: string }) => boolean
+  closePreparedPopup?: (providerId?: string) => void
 }
 
 export type DuskConnectKitLike = {

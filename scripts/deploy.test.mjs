@@ -247,6 +247,13 @@ it.each([
   ['the manifest URL is another path', f => { withEnv(f, '/release/manifest.json', 'VITE_DUSK_DOMAINS_CHAIN_ID=dusk:2'); return [] }, 'must be /manifest.json'],
   ['the manifest URL is external', f => { withEnv(f, 'https://cdn.example/manifest.json', 'VITE_DUSK_DOMAINS_CHAIN_ID=dusk:2'); return [] }, 'must be /manifest.json'],
   ['a testnet env opts out of the manifest', f => { withEnv(f, null, 'VITE_DUSK_DOMAINS_CHAIN_ID=dusk:2', 'DUSK_DOMAINS_DEPLOY_WITHOUT_MANIFEST=true'); return [] }, 'local chains only'],
+  ['a testnet env enables local HTTP web wallet', f => { withEnv(f, '/manifest.json', 'VITE_DUSK_DOMAINS_CHAIN_ID=dusk:2', 'VITE_DUSK_DOMAINS_WEB_WALLET_ALLOW_LOCAL_HTTP=true'); return ['--manifest', manifest(f)] }, 'WEB_WALLET_ALLOW_LOCAL_HTTP'],
+  ['a testnet env sets a non-HTTPS web wallet URL', f => { withEnv(f, '/manifest.json', 'VITE_DUSK_DOMAINS_CHAIN_ID=dusk:2', 'VITE_DUSK_DOMAINS_WEB_WALLET_CONNECT_URL=http://localhost:4311/wallet/connect.html'); return ['--manifest', manifest(f)] }, 'WEB_WALLET_CONNECT_URL'],
+  ['a testnet env sets a root-path web wallet URL', f => { withEnv(f, '/manifest.json', 'VITE_DUSK_DOMAINS_CHAIN_ID=dusk:2', 'VITE_DUSK_DOMAINS_WEB_WALLET_CONNECT_URL=https://apps.testnet.dusk.network/'); return ['--manifest', manifest(f)] }, 'WEB_WALLET_CONNECT_URL'],
+  ['a testnet env sets a web wallet URL with query parameters', f => { withEnv(f, '/manifest.json', 'VITE_DUSK_DOMAINS_CHAIN_ID=dusk:2', 'VITE_DUSK_DOMAINS_WEB_WALLET_CONNECT_URL=https://apps.testnet.dusk.network/wallet/connect.html?src=domains'); return ['--manifest', manifest(f)] }, 'WEB_WALLET_CONNECT_URL'],
+  ['a testnet env sets a same-origin web wallet URL', f => { withEnv(f, '/manifest.json', 'VITE_DUSK_DOMAINS_CHAIN_ID=dusk:2', 'VITE_DUSK_DOMAINS_WEB_WALLET_CONNECT_URL=https://site.example/wallet/connect.html'); return ['--manifest', manifest(f)] }, 'WEB_WALLET_CONNECT_URL'],
+  ['a testnet env points web wallet at mainnet', f => { withEnv(f, '/manifest.json', 'VITE_DUSK_DOMAINS_CHAIN_ID=dusk:2', 'VITE_DUSK_DOMAINS_WEB_WALLET_CONNECT_URL=https://apps.dusk.network/wallet/connect.html'); return ['--manifest', manifest(f)] }, 'WEB_WALLET_CONNECT_URL'],
+  ['a mainnet env points web wallet at testnet', f => { withEnv(f, '/manifest.json', 'VITE_DUSK_DOMAINS_CHAIN_ID=dusk:1', 'VITE_DUSK_DOMAINS_WEB_WALLET_CONNECT_URL=https://apps.testnet.dusk.network/wallet/connect.html'); return ['--manifest', manifest(f, m => ({ ...m, chainId: 'dusk:1' }))] }, 'WEB_WALLET_CONNECT_URL'],
 ])('refuses to deploy when %s', (_, setup, reason) => {
   const f = fixture()
   const args = setup(f)

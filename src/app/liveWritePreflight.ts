@@ -1,6 +1,6 @@
 import { lux } from '@duskdomains/sdk'
 import { captureWalletSession } from '../features/wallet/captureWalletSession'
-import { WalletSessionChangedError } from '../features/wallet/sessionWriteWallet'
+import { WalletSessionChangedError } from '../features/wallet/walletSession'
 import type { DuskWalletLike } from '../features/wallet/walletSessionTypes'
 import {
   type DuskConnectOptions,
@@ -8,7 +8,7 @@ import {
   userFacingErrorMessage,
 } from '../names/internal'
 
-import { normalizeWalletNodeUrl } from '../features/wallet/walletStatus'
+import { normalizeWalletNodeUrl, walletNodeUrlOf } from '../features/wallet/walletStatus'
 
 export type BalanceWallet = {
   connect?: (options?: DuskConnectOptions) => Promise<unknown>
@@ -104,13 +104,13 @@ async function ensureExpectedWalletNode({
 }) {
   const expected = normalizeWalletNodeUrl(expectedNodeUrl)
   if (!expected) return
-  const current = normalizeWalletNodeUrl(wallet.state?.node?.nodeUrl)
+  const current = wallet.state ? walletNodeUrlOf(wallet.state) : ''
   if (current === expected) return
   if (!wallet.switchChain) throw new Error('Dusk Wallet cannot switch to the configured local node.')
 
   await wallet.switchChain({ nodeUrl: expectedNodeUrl! })
   await refreshWalletSessionState()
-  const selected = normalizeWalletNodeUrl(wallet.state?.node?.nodeUrl)
+  const selected = wallet.state ? walletNodeUrlOf(wallet.state) : ''
   if (selected && selected !== expected) {
     throw new Error('Dusk Wallet did not switch to the configured local node.')
   }

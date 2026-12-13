@@ -69,7 +69,7 @@ describe('wallet connection action', () => {
   })
 
   it('continues to unlock an authorized locked wallet directly', async () => {
-    const connectOptions = { reason: 'Manage public .dusk domains.' }
+    const connectOptions = { shieldedReceiveAddress: false }
     const connect = vi.fn().mockResolvedValue([{ profileId: 'primary', account: 'dusk1account' }])
     const refreshWalletSessionState = vi.fn().mockResolvedValue('connected')
 
@@ -90,22 +90,14 @@ describe('wallet connection action', () => {
 function walletLike(overrides = {}) {
   return {
     state: {
-      accounts: [],
-      authorized: false,
-      availableProviders: [],
       capabilities: null,
-      chainId: null,
-      installed: true,
-      lastUpdated: 0,
-      node: null,
-      profiles: [],
-      providerId: null,
-      providerInfo: null,
-      selectedAddress: null,
-      selectedProfile: null,
+      preferredProviderMissing: false,
+      providers: [],
+      ready: true,
+      selectedProvider: null,
+      session: { status: 'disconnected' as const },
     },
     discoverProviders: vi.fn(),
-    ready: vi.fn(),
     refresh: vi.fn(),
     ...overrides,
   }
@@ -117,16 +109,84 @@ it('connects a discovered wallet directly without leaving the modal open', async
   expect(connect).toHaveBeenCalledOnce()
 })
 it('explains a missing wallet and preserves a rejected connection', async () => {
-  const args = { wallet: walletLike(), expectedChainId: 'dusk:0', refreshWalletConnectionState: async () => 'missing', refreshWalletSessionState: vi.fn() }
+  const args = { wallet: walletLike(), expectedChainId: 'dusk:0', refreshWalletConnectionState: async () => 'missing' as const, refreshWalletSessionState: vi.fn() }
   await expect(performWalletConnectionAction(args)).rejects.toThrow('No wallet found')
   const rejected = new Error('User rejected the request')
-  await expect(performWalletConnectionAction({ ...args, wallet: walletLike({ connect: async () => { throw rejected } }), refreshWalletConnectionState: async () => 'disconnected' })).rejects.toBe(rejected)
+  await expect(performWalletConnectionAction({
+    ...args, wallet: walletLike({ connect: async () => { throw rejected } }),
+    refreshWalletConnectionState: async () => 'disconnected',
+    refreshWalletSessionState: async () => 'connected',
+  })).rejects.toBe(rejected)
 })
 
-it('does not accept a refreshed old profile after rejected approval', async () => {
-  await expect(performWalletConnectionAction({
-    wallet: walletLike({ connect: async () => { throw new Error('User rejected') } }),
-    expectedChainId: 'dusk:0', refreshWalletConnectionState: async () => 'disconnected',
+it('connects an explicit provider before switching networks without discovery', async () => {
+  const connect = vi.fn().mockResolvedValue([])
+  const switchChain = vi.fn()
+  const refreshWalletConnectionState = vi.fn()
+  const result = await performWalletConnectionAction({
+    connectOptions: { shieldedReceiveAddress: false },
+    expectedChainId: 'dusk:2',
+    providerId: 'web-1',
+    refreshWalletConnectionState,
+    refreshWalletSessionState: vi.fn().mockResolvedValueOnce('wrong-network').mockResolvedValueOnce('connected'),
+    wallet: walletLike({ connect, switchChain }),
+  })
+  expect(result).toEqual({ openModal: false })
+  expect(connect).toHaveBeenCalledWith({ shieldedReceiveAddress: false, providerId: 'web-1' })
+  expect(connect).toHaveBeenCalledBefore(switchChain)
+  expect(switchChain).toHaveBeenCalledWith({ chainId: 'dusk:2' })
+  expect(refreshWalletConnectionState).not.toHaveBeenCalled()
+})
+
+const web = { icon: '', name: 'Dusk Web Wallet', rdns: 'network.dusk.web-wallet', transport: 'web', uuid: 'web-1' }
+const extension = { icon: '', name: 'Dusk Wallet', rdns: 'network.dusk.wallet', transport: 'extension', uuid: 'ext-1' }
+
+it.each([
+  { gesturePrepared: false, providers: [extension, web], selectedProvider: web, openModal: true },
+  { gesturePrepared: true, providers: [extension, web], selectedProvider: web, openModal: false },
+  { gesturePrepared: true, providers: [extension], selectedProvider: null, openModal: true },
+])('only completes a prepared gesture if the provider is still selected ($openModal)', async ({
+  gesturePrepared, providers, selectedProvider, openModal,
+}) => {
+  const connect = vi.fn().mockResolvedValue([])
+  const result = await performWalletConnectionAction({
+    wallet: walletLike({ connect, state: { ...walletLike().state, providers, selectedProvider } }),
+    expectedChainId: 'dusk:2',
+    gesturePrepared,
+    refreshWalletConnectionState: async () => 'disconnected',
     refreshWalletSessionState: async () => 'connected',
-  })).rejects.toThrow('User rejected')
+  })
+  expect(result).toEqual({ openModal })
+  expect(connect).toHaveBeenCalledTimes(openModal ? 0 : 1)
+})
+
+it('leaves the wallet dialog open for a fresh gesture when a web popup connects on the wrong network', async () => {
+  const connect = vi.fn().mockResolvedValue([])
+  const switchChain = vi.fn()
+  const wallet = walletLike({
+    connect,
+    switchChain,
+    state: { ...walletLike().state, providers: [web], selectedProvider: web },
+  })
+  const first = await performWalletConnectionAction({
+    expectedChainId: 'dusk:3',
+    providerId: web.uuid,
+    refreshWalletConnectionState: vi.fn(),
+    refreshWalletSessionState: async () => 'wrong-network',
+    wallet,
+  })
+  expect(first).toEqual({ openModal: true })
+  expect(connect).toHaveBeenCalledOnce()
+  expect(switchChain).not.toHaveBeenCalled()
+
+  // Clicking "Switch network" runs from a fresh click with status already wrong-network.
+  const second = await performWalletConnectionAction({
+    expectedChainId: 'dusk:3',
+    gesturePrepared: true,
+    refreshWalletConnectionState: async () => 'wrong-network',
+    refreshWalletSessionState: async () => 'connected',
+    wallet,
+  })
+  expect(second).toEqual({ openModal: false })
+  expect(switchChain).toHaveBeenCalledWith({ chainId: 'dusk:3' })
 })

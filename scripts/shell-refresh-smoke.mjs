@@ -95,7 +95,7 @@ export async function checkLockedClaims(page) {
         return null
       },
     }
-    window.claimSession = createWalletSession(createDuskWallet({ provider, autoRefresh: false, rememberLastUsedProvider: false }))
+    window.claimSession = createWalletSession(createDuskWallet({ provider, autoRefresh: false, storageKey: null }))
     window.selectClaimOwner = owner => {
       provider.profiles = owner ? [{ account: owner, profileId: 'primary' }] : []
       listeners.get(owner ? 'profilesChanged' : 'lock').forEach(callback => callback(provider.profiles))
@@ -111,7 +111,6 @@ export async function checkLockedClaims(page) {
       if (selectedAuthority === ('0x' + '11'.repeat(32))) window.loadOldClaims = claims.loadPendingReservations
       return React.createElement('output', { id: 'claims' }, claims.pendingReservations.map(claim => claim.name).join(','))
     }
-    await window.claimSession.ready()
     await window.claimSession.refresh()
     root.render(React.createElement(Claims))
   })

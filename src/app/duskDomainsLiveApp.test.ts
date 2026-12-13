@@ -63,7 +63,7 @@ for (const price of [1n, 7n]) {
       const available = required - shortBy
       const request = provider.request.getMockImplementation()!
       provider.request.mockImplementation(args => args.method === 'dusk_estimateGas'
-        ? Promise.resolve({ median: price.toString() })
+        ? Promise.resolve({ average: price.toString(), max: price.toString(), median: price.toString(), min: price.toString() })
         : args.method === 'dusk_getPublicBalance' ? Promise.resolve({ value: available.toString() }) : request(args))
       const onUpdate = vi.fn()
       const state = await submitDuskDomainWrite({ ...names, prepareIntent: async () => call }, {
@@ -92,7 +92,7 @@ for (const price of [1n, 7n]) {
       const required = quotedLux + (commit.gasLimit + sdk.gasLimit('store', 'register')) * price
       const request = provider.request.getMockImplementation()!
       provider.request.mockImplementation(args => args.method === 'dusk_estimateGas'
-        ? Promise.resolve({ median: price.toString() })
+        ? Promise.resolve({ average: price.toString(), max: price.toString(), median: price.toString(), min: price.toString() })
         : args.method === 'dusk_getPublicBalance' ? Promise.resolve({ value: (required - shortBy).toString() }) : request(args))
       const setCommitTxState = vi.fn()
       const submitNameWrite = Object.assign((_name: string, call: DuskDomainCallMetadata, options: SubmitDuskDomainWriteOptions) =>
@@ -122,7 +122,10 @@ it('keeps the prepared gas price even if the next estimate would increase', asyn
   let estimates = 0
   const request = provider.request.getMockImplementation()!
   provider.request.mockImplementation(args => args.method === 'dusk_estimateGas'
-    ? Promise.resolve({ median: ++estimates === 1 ? '3' : '10' })
+    ? (() => {
+        const v = ++estimates === 1 ? '3' : '10'
+        return Promise.resolve({ average: v, max: v, median: v, min: v })
+      })()
     : args.method === 'dusk_getPublicBalance' ? Promise.resolve({ value: (BigInt(call.deposit) + call.gasLimit * 3n).toString() }) : request(args))
   const state = await submitDuskDomainWrite({ ...names, prepareIntent: async () => call }, {
     contract: 'store', functionName: 'complete_registration', kind: 'write', args: {},
@@ -195,15 +198,14 @@ async function fixture(chainId = 'dusk:2', client?: sdk.FrozenClient) {
     }),
   }
   const info = { uuid: 'wallet', name: 'Wallet', rdns: 'test.wallet', icon: '' }
-  const base = new DuskWallet({ provider: provider as unknown as DuskProvider, providerInfo: info, autoRefresh: false, rememberLastUsedProvider: false })
+  const base = new DuskWallet({ providers: [{ info, provider: provider as unknown as DuskProvider }], autoRefresh: false, storageKey: null })
   const session = createWalletSession(base)
   cleanups.push(session.destroy)
   const emit = (event: string, value?: unknown) => listeners.get(event)?.forEach(callback => callback(value))
   emit('duskNodeChanged', { chainId, nodeUrl: 'http://127.0.0.1:18181/' })
-  await session.ready()
   await session.refresh()
   const runtimeConfig = { ...config, chainId, nodeUrl: 'http://127.0.0.1:18181/' } as DuskDomainsRuntimeConfig
-  const { names } = createDuskDomainsLiveApp({ runtimeConfig, wallet: base, session, autoConnect: false })
+  const { names } = createDuskDomainsLiveApp({ runtimeConfig, wallet: base, session })
   const write = () => names.writeContract({ contract: contracts.store, functionName: 'commit', args: storeCommitCall(contracts.store.contractId,{hash:Array(32).fill(1)}) })
   provider.request.mockClear()
   return { provider, session, emit, write, info, names, release }

@@ -32,3 +32,36 @@ export function runtimeUsesMulticall(env) {
   const value = runtimeEnvValue(env, 'USE_MULTICALL')
   return /^(true|1|yes|on)$/i.test(value) ? true : /^(false|0|no|off)$/i.test(value) ? false : undefined
 }
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
+const MAINNET_ONLY_WALLET_HOSTS = new Set(['apps.dusk.network', 'wallet.dusk.network'])
+
+/**
+ * Whether a wallet connect URL's host is incompatible with the configured Dusk chain.
+ * Mainnet refuses testnet/devnet/sepolia hosts; testnet/devnet refuse mainnet-only hosts.
+ */
+export function isMismatchedWebWalletHost(hostname, chainId) {
+  const host = String(hostname ?? '').trim().toLowerCase()
+  if (chainId === 'dusk:1') return /testnet|devnet|sepolia/iu.test(host)
+  if (chainId === 'dusk:2' || chainId === 'dusk:3') return MAINNET_ONLY_WALLET_HOSTS.has(host)
+  return false
+}
+
+// Deploy validation also runs the SDK URL check. Keep this reader usable in bare Node.
+export function runtimeWebWallet(env, chainId = runtimeChainId(env)) {
+  const raw = runtimeEnvValue(env, 'WEB_WALLET_CONNECT_URL')
+  if (!raw || /^(false|0|no|off|none)$/i.test(raw)) return { connectUrl: null, allowLocalHttp: false }
+  const allowLocalHttp = !isProductionChain(chainId) && /^(true|1|yes|on)$/i.test(runtimeEnvValue(env, 'WEB_WALLET_ALLOW_LOCAL_HTTP'))
+  const invalid = { connectUrl: null, allowLocalHttp }
+  let url
+  try { url = new URL(raw) } catch { return invalid }
+  if (url.username || url.password || url.search || url.hash || !url.pathname || url.pathname === '/') return invalid
+  const localHttp = allowLocalHttp && url.protocol === 'http:' && LOOPBACK_HOSTS.has(url.hostname)
+  if (url.protocol !== 'https:' && !localHttp) return invalid
+  if (isMismatchedWebWalletHost(url.hostname, chainId)) return { connectUrl: null, allowLocalHttp: false }
+  const siteUrl = runtimeEnvValue(env, 'SITE_URL')
+  try {
+    if (siteUrl && new URL(siteUrl).origin === url.origin) return invalid
+  } catch { /* The popup provider also checks the actual window origin. */ }
+  return { connectUrl: url.href, allowLocalHttp }
+}

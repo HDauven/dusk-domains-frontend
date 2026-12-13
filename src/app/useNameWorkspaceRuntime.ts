@@ -1,6 +1,7 @@
 import type { AppCoreRuntimes } from './useAppCoreRuntimes'
 import { editableRecordKeys } from './appConstants'
 import { deriveAppDerivedState } from './derived/deriveAppDerivedState'
+import { walletChainIdOf } from '../features/wallet/walletStatus'
 import { useRegistrationRuntime } from './useRegistrationRuntime'
 import { useActivityFeed } from '../features/activity/useActivityFeed'
 import { useDomainRecordState } from '../features/domains/useDomainRecordState'
@@ -55,7 +56,7 @@ export function useNameWorkspaceRuntime(core: AppCoreRuntimes) {
     nodeHex: namePreview.nodeHex,
   })
   const derivedState = deriveAppDerivedState({
-    chainId: walletRuntime.walletState.chainId ?? '',
+    chainId: walletChainIdOf(walletRuntime.walletState),
     registrationsPaused: appRuntime.pause.registrationsPaused,
     activeRecordTarget: domainRecordState.activeRecordTarget,
     canRegister: namePreview.canRegister && appRuntime.writeAccess.canRegister,

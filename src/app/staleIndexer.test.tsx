@@ -115,7 +115,7 @@ it('pauses a write’s confirmation at once while the collector is blocked, and 
   vi.mocked(submitDuskDomainWrite).mockImplementation(async (_app, _call, options) => { options?.onUpdate?.(timeout); return timeout })
   let submit!: ReturnType<typeof useDuskDomainWriter>
   function Probe() {
-    submit = useDuskDomainWriter({ wallet: { state: { installed: true, authorized: true, chainId: 'dusk:0', profiles: [], selectedProfile: { account: 'owner', profileId: 'primary' } } } as never,
+    submit = useDuskDomainWriter({ wallet: { state: { ready: true, providers: [{ uuid: 'p1', name: 'Dusk Wallet', icon: '', rdns: 'network.dusk.wallet', transport: 'extension' }], selectedProvider: { uuid: 'p1', name: 'Dusk Wallet', icon: '', rdns: 'network.dusk.wallet', transport: 'extension' }, preferredProviderMissing: false, capabilities: null, session: { status: 'connected', profile: { account: 'owner', profileId: 'primary' }, profiles: [{ account: 'owner', profileId: 'primary' }], network: { chainId: 'dusk:0' } } } } as never,
       chainId: 'dusk:0', writeAccess: createWriteAccess({ mode: 'live_ready', liveWritesEnabled: true }, {} as never, unpaused), liveDuskDomainsApp: {} as never,
       contracts: {} as never, nodeUrl: 'http://127.0.0.1:18181/', indexerClient: { getHealth } as never })
     return null

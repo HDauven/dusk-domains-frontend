@@ -1,4 +1,6 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
+
+const controlsSelector = 'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]'
 
 export function Dialog({ open, onClose, labelledBy, children, className = '', loading = false }: {
   open: boolean
@@ -9,6 +11,7 @@ export function Dialog({ open, onClose, labelledBy, children, className = '', lo
   loading?: boolean
 }) {
   const ref = useRef<HTMLDialogElement>(null)
+  const wasLoading = useRef(loading)
   useLayoutEffect(() => {
     if (!open) return
     const dialog = ref.current
@@ -20,11 +23,21 @@ export function Dialog({ open, onClose, labelledBy, children, className = '', lo
     }
   }, [open])
 
+  useEffect(() => {
+    const finishedLoading = wasLoading.current && !loading
+    wasLoading.current = loading
+    if (!open || !finishedLoading) return
+    const dialog = ref.current
+    if (!dialog || (document.activeElement && dialog.contains(document.activeElement))) return
+    const firstEnabled = dialog.querySelector<HTMLElement>(controlsSelector)
+    ;(firstEnabled ?? dialog).focus()
+  }, [open, loading])
+
   return open ? (
     <dialog ref={ref} tabIndex={-1} className={`dialog ${className}`} aria-labelledby={labelledBy} aria-busy={loading || undefined}
       onKeyDown={(event) => {
         if (event.key !== 'Tab') return
-        const controls = [...event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]')]
+        const controls = [...event.currentTarget.querySelectorAll<HTMLElement>(controlsSelector)]
           .filter((element) => element.checkVisibility())
         const first = controls[0], last = controls[controls.length - 1]
         if (!first) { event.preventDefault(); event.currentTarget.focus() }

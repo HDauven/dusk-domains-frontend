@@ -7,7 +7,7 @@ import { useWalletAutoRefresh } from './useWalletAutoRefresh'
 import { useWalletBootstrap } from './useWalletBootstrap'
 import { useWalletErrorListeners } from './useWalletErrorListeners'
 import { performWalletConnectionAction } from './walletConnectionAction'
-import { walletConnectionStatus } from './walletStatus'
+import { walletConnectionStatus, walletProviderChoices } from './walletStatus'
 import type { DuskConnectKitLike, DuskWalletLike } from './walletSessionTypes'
 
 export function useDuskWalletSession(
@@ -35,9 +35,9 @@ export function useDuskWalletSession(
     return walletConnectionStatus(wallet.state, true, expectedChainId, expectedNodeUrl)
   }, [expectedChainId, expectedNodeUrl, wallet])
 
-  const refreshWalletConnectionState = useCallback(async (timeoutMs = 400) => {
+  const refreshWalletConnectionState = useCallback(async () => {
     try {
-      await wallet.discoverProviders({ timeoutMs })
+      wallet.discoverProviders()
     } finally {
       await refreshWalletSessionState()
     }
@@ -50,7 +50,6 @@ export function useDuskWalletSession(
     setWalletDiscoveryReady,
     setWalletError,
     setWalletState,
-    wallet,
   })
 
   useWalletErrorListeners({
@@ -69,38 +68,83 @@ export function useDuskWalletSession(
     walletState,
   })
 
-  const handleOpenWalletConnection = useCallback(async () => {
-    if (busy.current) return
+  const runWalletConnectionAction = useCallback(async (options: {
+    gesturePrepared?: boolean
+    providerId?: string
+  } = {}) => {
     busy.current = true
     setWalletBusy(true)
     setWalletError('')
     connectKit.open()
-    let openModal = true
     try {
       const result = await performWalletConnectionAction({
         connectOptions,
         expectedChainId,
         expectedNodeUrl,
+        gesturePrepared: options.gesturePrepared,
+        providerId: options.providerId,
         refreshWalletConnectionState,
         refreshWalletSessionState,
         wallet,
       })
-      openModal = result.openModal
+      if (!result.openModal) connectKit.close?.()
     } catch (error) {
-      openModal = true
+      wallet.closePreparedPopup?.(options.providerId)
       setWalletError(userFacingErrorMessage(error))
     } finally {
       busy.current = false
       setWalletBusy(false)
-      if (!openModal) connectKit.close?.()
     }
   }, [connectKit, connectOptions, expectedChainId, expectedNodeUrl, refreshWalletConnectionState, refreshWalletSessionState, wallet])
+
+  const handleOpenWalletConnection = useCallback(async () => {
+    if (busy.current) return
+    const currentStatus = walletConnectionStatus(wallet.state, walletDiscoveryReady, expectedChainId, expectedNodeUrl)
+    if (walletDiscoveryReady && walletProviderChoices(wallet.state).length > 0) {
+      setWalletError('')
+      connectKit.open()
+      return
+    }
+    if (
+      walletDiscoveryReady &&
+      (currentStatus === 'disconnected' || currentStatus === 'locked') &&
+      wallet.state.selectedProvider?.transport === 'web'
+    ) {
+      await runWalletConnectionAction({ providerId: wallet.state.selectedProvider.uuid })
+      return
+    }
+    const gesturePrepared = walletDiscoveryReady && currentStatus !== 'connected' && currentStatus !== 'missing'
+      ? Boolean(wallet.prepareGesture?.())
+      : false
+    await runWalletConnectionAction({ gesturePrepared })
+  }, [connectKit, expectedChainId, expectedNodeUrl, runWalletConnectionAction, wallet, walletDiscoveryReady])
+
+  const handleSelectWalletProvider = useCallback(async (providerId: string) => {
+    if (busy.current) return
+    await runWalletConnectionAction({ providerId })
+  }, [runWalletConnectionAction])
+
+  const handleDisconnectWallet = useCallback(async () => {
+    if (busy.current || !wallet.disconnect) return
+    busy.current = true
+    setWalletBusy(true)
+    setWalletError('')
+    try {
+      await wallet.disconnect()
+      connectKit.close?.()
+    } catch (error) {
+      setWalletError(userFacingErrorMessage(error, 'Could not disconnect. Try again.'))
+    } finally {
+      busy.current = false
+      setWalletBusy(false)
+    }
+  }, [connectKit, wallet])
 
   const handleRefreshWalletProviders = useCallback(async () => {
     setWalletDiscoveryRefreshing(true)
     setWalletError('')
     try {
-      await refreshWalletConnectionState(1500)
+      await refreshWalletConnectionState()
     } catch (error) {
       setWalletError(userFacingErrorMessage(error))
       setWalletState(wallet.state)
@@ -112,8 +156,10 @@ export function useDuskWalletSession(
 
   return {
     walletBusy,
+    handleDisconnectWallet,
     handleOpenWalletConnection,
     handleRefreshWalletProviders,
+    handleSelectWalletProvider,
     refreshWalletConnectionState,
     refreshWalletSessionState,
     setWalletError,

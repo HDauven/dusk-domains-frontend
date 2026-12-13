@@ -6,7 +6,7 @@ import { createWriteAccess } from './writeAccess'
 import { unpaused } from './operatorPause'
 import { createDuskDomainsRuntimeConfig, submitDuskDomainWrite } from '../names/internal'
 
-const wallet = { state: { installed: true, authorized: true, chainId: 'dusk:0', profiles: [{ account: 'owner', profileId: 'primary' }], selectedProfile: { account: 'owner', profileId: 'primary' } } as import('@dusk/connect').DuskWalletState }
+const wallet = { state: { ready: true, providers: [{ uuid: 'p1', name: 'Dusk Wallet', icon: '', rdns: 'network.dusk.wallet', transport: 'extension' }], selectedProvider: { uuid: 'p1', name: 'Dusk Wallet', icon: '', rdns: 'network.dusk.wallet', transport: 'extension' }, preferredProviderMissing: false, capabilities: null, session: { status: 'connected', profile: { account: 'owner', profileId: 'primary' }, profiles: [{ account: 'owner', profileId: 'primary' }], network: { chainId: 'dusk:0' } } } as import('@dusk/connect').DuskWalletState }
 
 vi.mock('../names/internal', async original => ({ ...await original<typeof import('../names/internal')>(), submitDuskDomainWrite: vi.fn() }))
 afterEach(() => { vi.unstubAllEnvs(); vi.clearAllMocks() })

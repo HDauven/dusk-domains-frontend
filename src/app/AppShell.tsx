@@ -3,13 +3,13 @@ import { TransactionStatusNotice } from '../components/status/TransactionStatusN
 import { NetworkFreshnessContext } from './networkFreshness'
 import { useIndexerFreshness } from './useIndexerFreshness'
 import { NetworkStatus } from './NetworkStatus'
-import { WalletDialog } from '../components/wallet/WalletDialog'
+import { PopupBlockedDialog, WalletDialog } from '../components/wallet/WalletDialog'
 import type { ComponentProps, ReactNode } from 'react'
 import { OperatorPauseBanner } from './OperatorPauseBanner'
 import { unpaused, type OperatorPause } from './operatorPause'
 import type { DuskDomainsIndexerClient, DuskDomainsRuntimeConfig, DuskWalletState } from '../names/internal'
 import { SkyBackground, type SkyName } from '../components/scene/SkyBackground'
-import type { WalletConnectionStatus } from '../features/wallet/walletStatus'
+import { walletChainIdOf, type WalletConnectionStatus } from '../features/wallet/walletStatus'
 import type { AppMainView, RuntimeNotice as RuntimeNoticeState } from './AppTypes'
 import type { NetworkSites } from './otherNetwork'
 import { RuntimeNotice } from './RuntimeNotice'
@@ -29,6 +29,7 @@ export function AppShell({ networkStatus, pendingConfirmation, pause = unpaused,
   sites?: NetworkSites
   skyNames: SkyName[]
   wallet: {
+    blockedPopup?: { open: () => void; cancel: () => void } | null
     walletDialog?: ComponentProps<typeof WalletDialog>
     onOpenWallet: () => void
     walletState: DuskWalletState
@@ -44,6 +45,7 @@ export function AppShell({ networkStatus, pendingConfirmation, pause = unpaused,
   }
 }) {
   const {
+    blockedPopup,
     walletDialog,
     onOpenWallet,
     walletState,
@@ -75,7 +77,7 @@ export function AppShell({ networkStatus, pendingConfirmation, pause = unpaused,
         walletStatus={walletStatus}
       />
 
-      {sites ? <WalletNetworkBanner sites={sites} walletChainId={walletState.chainId} walletStatus={walletStatus} onSwitchWallet={onOpenWallet} /> : null}
+      {sites ? <WalletNetworkBanner sites={sites} walletChainId={walletChainIdOf(walletState) || null} walletStatus={walletStatus} onSwitchWallet={onOpenWallet} /> : null}
 
       {networkStatus ? <NetworkStatus readOnly={networkStatus.readOnly} config={networkStatus.config} message={pageShowsReadNotice || runtimeNotice ? null : freshness} /> : null}
 
@@ -93,6 +95,7 @@ export function AppShell({ networkStatus, pendingConfirmation, pause = unpaused,
       </main>
 
       {walletDialog ? <WalletDialog {...walletDialog} /> : null}
+      {blockedPopup ? <PopupBlockedDialog onOpen={blockedPopup.open} onCancel={blockedPopup.cancel} /> : null}
 
       <SiteFooter links={launchLinks} onMainViewChange={onMainViewChange} />
     </div>

@@ -19,13 +19,17 @@ vi.mock('../features/wallet/useDuskWalletSession', () => ({
     walletError: '',
     walletBusy: false,
     walletState: {
-      authorized: true,
-      installed: true,
-      profiles: [{ account: 'A', profileId: 'primary' }],
-      accounts: ['A'],
-      selectedProfile: { account: 'A', profileId: 'primary' },
-      selectedAddress: 'A',
-      chainId: 'dusk:3',
+      ready: true,
+      providers: [{ uuid: 'first', name: 'Dusk Wallet', icon: '', rdns: 'network.dusk.wallet', transport: 'extension' }],
+      selectedProvider: { uuid: 'first', name: 'Dusk Wallet', icon: '', rdns: 'network.dusk.wallet', transport: 'extension' },
+      preferredProviderMissing: false,
+      capabilities: null,
+      session: {
+        status: 'connected',
+        profile: { account: 'A', profileId: 'primary' },
+        profiles: [{ account: 'A', profileId: 'primary' }],
+        network: { chainId: 'dusk:3' },
+      },
       explicitlyDisconnected: false,
     },
   }),
@@ -59,13 +63,26 @@ import { useWalletRuntime } from './useWalletRuntime'
 
 it.each(['profile', 'provider', 'generation', 'refresh failure'])('discards shielded addresses when the session changes during refresh: %s', async change => {
   const wallet = {
-    state: { generation: 1, providerId: 'first', selectedProfile: { account: 'A', profileId: 'primary' } },
+    state: {
+      generation: 1,
+      ready: true,
+      providers: [{ uuid: 'first', name: 'Dusk Wallet', icon: '', rdns: 'network.dusk.wallet', transport: 'extension' }],
+      selectedProvider: { uuid: 'first', name: 'Dusk Wallet', icon: '', rdns: 'network.dusk.wallet', transport: 'extension' },
+      preferredProviderMissing: false,
+      capabilities: null,
+      session: {
+        status: 'connected',
+        profile: { account: 'A', profileId: 'primary' },
+        profiles: [{ account: 'A', profileId: 'primary' }],
+        network: { chainId: 'dusk:3' },
+      },
+    },
     requestShieldedAddress: vi.fn(async () => 'shielded-for-A'),
   }
   mocks.refreshWalletSessionState.mockImplementationOnce(async () => {
-    if (change === 'provider') wallet.state.providerId = 'second'
+    if (change === 'provider') wallet.state.selectedProvider = { ...wallet.state.selectedProvider, uuid: 'second' }
     else if (change === 'generation') wallet.state.generation++
-    else wallet.state.selectedProfile = { account: 'B', profileId: 'secondary' }
+    else wallet.state.session = { ...wallet.state.session, profile: { account: 'B', profileId: 'secondary' }, profiles: [{ account: 'B', profileId: 'secondary' }] }
     if (change === 'refresh failure') throw new Error('offline')
     return 'connected'
   })

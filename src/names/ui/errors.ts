@@ -1,3 +1,5 @@
+import { isDuskError } from '@dusk/connect'
+
 // App presentation / HTTP view model, ported from SDK 0.2.0 (MIT).
 const defaultErrorMessage = 'The request could not be completed. Refresh and try again.'
 
@@ -38,10 +40,44 @@ const primaryRefusals: Record<string, Record<string, string>> = {
 export const QUOTE_AGAIN_MESSAGE = 'The price needs checking again before you sign. Try again.'
 /** A contract the site couldn't verify for signing, so nothing was sent. */
 export const UNVERIFIED_CONTRACT_MESSAGE = 'This site couldn’t verify a Dusk Domains contract for signing, so nothing was sent. Refresh and try again.'
+export const OUTCOME_UNKNOWN_MESSAGE = 'Dusk Wallet closed after starting this transaction. Check your wallet activity before trying again.'
+export const POPUP_BLOCKED_CANCELLED_MESSAGE = 'Cancelled. Dusk Wallet wasn’t opened.'
+export const POPUP_BLOCKED_MESSAGE = 'Your browser blocked the Dusk Wallet window. Allow popups for this site and try again.'
+export const POPUP_CLOSED_EARLY_MESSAGE = 'Dusk Wallet closed before the request finished. Try again.'
+export const POPUP_HANDSHAKE_TIMEOUT_MESSAGE = 'Dusk Wallet did not respond. Check your connection or popup settings and try again.'
+export const POPUP_REQUEST_TIMEOUT_MESSAGE = 'Dusk Wallet timed out waiting for a response. Check your wallet activity before trying again.'
+export const POPUP_OPENER_UNREACHABLE_MESSAGE = 'Dusk Wallet could not reach this page. Nothing was sent. Try again.'
+export const POPUP_REQUEST_PENDING_MESSAGE = 'Another Dusk Wallet request is already open. Finish or close it, then try again.'
+
+const POPUP_REASON_MESSAGES: Record<string, string> = {
+  outcome_unknown: OUTCOME_UNKNOWN_MESSAGE,
+  popup_blocked_cancelled: POPUP_BLOCKED_CANCELLED_MESSAGE,
+  popup_blocked: POPUP_BLOCKED_MESSAGE,
+  coop_or_popup_closed: POPUP_CLOSED_EARLY_MESSAGE,
+  popup_closed: POPUP_CLOSED_EARLY_MESSAGE,
+  wallet_closed: POPUP_CLOSED_EARLY_MESSAGE,
+  popup_reloaded: POPUP_CLOSED_EARLY_MESSAGE,
+  coop_or_handshake_timeout: POPUP_HANDSHAKE_TIMEOUT_MESSAGE,
+  request_timeout: POPUP_REQUEST_TIMEOUT_MESSAGE,
+  opener_unreachable: POPUP_OPENER_UNREACHABLE_MESSAGE,
+}
+
+const POPUP_USER_MESSAGES = new Set([...Object.values(POPUP_REASON_MESSAGES), POPUP_REQUEST_PENDING_MESSAGE])
+
+export function isPopupUserMessage(message: string | undefined): boolean {
+  return POPUP_USER_MESSAGES.has(String(message ?? '').trim())
+}
 
 export function userFacingErrorMessage(error: unknown, fallback: string = defaultErrorMessage, context: ErrorContext = {}): string {
   if (error instanceof Error && error.name === 'UnverifiedQuoteError') return QUOTE_AGAIN_MESSAGE
   if (error instanceof Error && error.name === 'UnverifiedContractError') return UNVERIFIED_CONTRACT_MESSAGE
+  if (isDuskError(error, 'outcome_unknown')) return OUTCOME_UNKNOWN_MESSAGE
+  if (isDuskError(error, 'popup_blocked_cancelled')) return POPUP_BLOCKED_CANCELLED_MESSAGE
+  if (isDuskError(error, 'popup_blocked')) return POPUP_BLOCKED_MESSAGE
+  if (isDuskError(error, 'request_pending')) return POPUP_REQUEST_PENDING_MESSAGE
+  const reason = (error as { data?: { reason?: unknown } } | null)?.data?.reason
+  if (typeof reason === 'string' && Object.hasOwn(POPUP_REASON_MESSAGES, reason)) return POPUP_REASON_MESSAGES[reason]
+  if (typeof error === 'object' && error !== null && 'code' in error && error.code === -32002) return POPUP_REQUEST_PENDING_MESSAGE
   return userFacingMessageFromText(error instanceof Error ? error.message : String(error), fallback, context)
 }
 
@@ -52,6 +88,7 @@ export function userFacingMessageFromText(
 ): string {
   const trimmed = String(message ?? '').trim()
   if (!trimmed) return ''
+  if (POPUP_USER_MESSAGES.has(trimmed)) return trimmed
   if (trimmed.startsWith('Insufficient public DUSK for ')) return trimmed
   const refusal = /\bDuskDS:v\d+:(\w+)\b/.exec(trimmed)?.[1]
   const primary = refusal && context.functionName ? primaryRefusals[context.functionName]?.[refusal] : undefined
@@ -144,7 +181,7 @@ export function isTechnicalErrorMessage(message: string | undefined): boolean {
 }
 
 export function isWalletLockedMessage(message: string | undefined): boolean {
-  return /wallet.*locked|locked.*wallet|site is not connected|not connected|unauthori[sz]ed/i.test(
+  return /wallet.*\blocked\b|\blocked\b.*wallet|site is not connected|not connected|unauthori[sz]ed/i.test(
     String(message ?? ''),
   )
 }

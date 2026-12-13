@@ -8,6 +8,7 @@ it.each(['mainnet', 'testnet'])('documents every production setting for %s', (ne
   expect(env).toMatchObject({
     VITE_DUSK_DOMAINS_CHAIN_ID: mainnet ? 'dusk:1' : 'dusk:2',
     VITE_DUSK_DOMAINS_NODE_URL: mainnet ? 'https://nodes.dusk.network' : 'https://testnet.nodes.dusk.network',
+    VITE_DUSK_DOMAINS_WEB_WALLET_CONNECT_URL: '',
     VITE_DUSK_DOMAINS_SITE_URL: mainnet ? 'https://dusk.domains' : 'https://testnet.dusk.domains',
     VITE_DUSK_DOMAINS_OTHER_NETWORK_URL: mainnet ? 'https://testnet.dusk.domains' : 'https://dusk.domains',
     VITE_DUSK_DOMAINS_NOINDEX: String(!mainnet),

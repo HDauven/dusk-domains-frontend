@@ -1,5 +1,6 @@
 import type { NameRef } from '@duskdomains/sdk'
 import {
+  isPopupUserMessage,
   storeClearPrimaryNameRequest,
   storeSetPrimaryNameRequest,
   userFacingErrorMessage,
@@ -232,7 +233,10 @@ export async function switchPrimaryDomainName(props: UsePrimaryDomainActionsProp
           setPrimaryTxState(null)
           return stop(cleared.message)
         }
-        return stop(cleared.status === 'rejected' ? `Nothing changed: ${current} is still your primary name.`
+        const clearRejected = isPopupUserMessage(cleared.message)
+          ? `Nothing changed: ${current} is still your primary name. ${cleared.message!.trim()}`
+          : `Nothing changed: ${current} is still your primary name.`
+        return stop(cleared.status === 'rejected' ? clearRejected
           : `${current} is still your primary name, so ${target} wasn’t set. ${refusalReason(cleared, 'clear_primary_name')}`.trim())
       }
       // The chain cleared it; the second approval doesn't wait for the indexer to say so.
@@ -252,7 +256,10 @@ export async function switchPrimaryDomainName(props: UsePrimaryDomainActionsProp
     setPrimarySwitch(null)
     if (executed) return
     if (finalState.status === 'failed' && !finalState.txId) setPrimaryTxState(null)
-    setPrimaryError(`${lead} ${finalState.status === 'rejected' ? 'The wallet request was rejected. Turn Primary name on again to set it.'
+    const rejectedReason = isPopupUserMessage(finalState.message)
+      ? `${finalState.message!.trim()} Turn Primary name on again to set it.`
+      : 'The wallet request was rejected. Turn Primary name on again to set it.'
+    setPrimaryError(`${lead} ${finalState.status === 'rejected' ? rejectedReason
       : refusalReason(finalState, 'set_primary_name') || 'Turn Primary name on again to set it.'}`)
   } catch (error) {
     if (!workspace()) return

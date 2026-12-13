@@ -1,12 +1,12 @@
 import { captureWalletSession } from '../features/wallet/captureWalletSession'
-import { DuskWalletUserRejectedError } from '@dusk/connect'
+import { ERROR_CODES, isDuskError } from '@dusk/connect'
 import { WriteBalanceError } from '@duskdomains/sdk'
-import { WalletSessionChangedError } from '../features/wallet/sessionWriteWallet'
+import { WalletSessionChangedError } from '../features/wallet/walletSession'
 import { ConfirmationPause, readTransactionReceipt, waitForConfirmation, type ConfirmationState, type PendingConfirmation } from './confirmationRead'
 import { staleIndexerData } from './indexerIdentity'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import type { DuskWalletLike } from '../features/wallet/walletSessionTypes'
-import { walletConnectionStatus } from '../features/wallet/walletStatus'
+import { walletChainIdOf, walletConnectionStatus, walletProfileOf } from '../features/wallet/walletStatus'
 import type { createWriteAccess } from './writeAccess'
 import {
   submitDuskDomainWrite as submitDuskDomainWriteCall,
@@ -61,8 +61,8 @@ export function useDuskDomainWriter({
 
   const captureSession = useCallback((account?: string) => {
     const session = captureWalletSession(wallet)
-    const matchesAccount = !account || wallet.state.selectedProfile?.account === account
-    const matchesChain = wallet.state.chainId?.trim().toLowerCase() === chainId.trim().toLowerCase()
+    const matchesAccount = !account || walletProfileOf(wallet.state)?.account === account
+    const matchesChain = walletChainIdOf(wallet.state) === chainId.trim().toLowerCase()
     return () => matchesAccount && matchesChain && session()
   }, [chainId, wallet])
 
@@ -91,7 +91,7 @@ export function useDuskDomainWriter({
     if (!liveDuskDomainsApp) throw new Error('Preview is read only. No transaction was sent.')
     const session = expectedSession ?? captureSession()
     if (!session()) throw new WalletSessionChangedError()
-    const profile = wallet.state.selectedProfile
+    const profile = walletProfileOf(wallet.state)
     let walletRequested = false
     let walletRejected = false
     const app: DuskConnectAppLike = {
@@ -102,9 +102,10 @@ export function useDuskDomainWriter({
         const unavailable = accessRef.current.reason(call)
         if (unavailable) throw new Error(unavailable)
         const state = wallet.state
+        const liveProfile = walletProfileOf(state)
         if (state.explicitlyDisconnected || walletConnectionStatus(state, true, chainId, chainId === 'dusk:0' ? nodeUrl : '') !== 'connected'
-          || state.chainId?.trim().toLowerCase() !== chainId.trim().toLowerCase()
-          || !profile || state.selectedProfile?.account !== profile.account || state.selectedProfile?.profileId !== profile.profileId) {
+          || walletChainIdOf(state) !== chainId.trim().toLowerCase()
+          || !profile || liveProfile?.account !== profile.account || liveProfile?.profileId !== profile.profileId) {
           throw new Error('The wallet session changed. Connect your wallet and try again.')
         }
         if (!session()) throw new WalletSessionChangedError()
@@ -113,11 +114,24 @@ export function useDuskDomainWriter({
         try {
           return await liveDuskDomainsApp.writeContract(params)
         } catch (error) {
-          // Transport failures can hide a broadcast; a local refusal or wallet rejection cannot.
-          walletRejected = error instanceof DuskWalletUserRejectedError
+          // Transport failures can hide a broadcast; rely on @dusk/connect's canonical
+          // submission classification ("not_sent" vs fail-closed "unknown"), plus local
+          // pre-dispatch refusals and explicit wire sent === false proofs.
+          const duskErr = isDuskError(error) ? error : null
+          const data = (error as { data?: { sent?: unknown } } | null)?.data
+          const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined
+          walletRejected = duskErr?.submission === 'not_sent'
             || error instanceof WriteBalanceError
             || error instanceof WalletSessionChangedError
-            || (typeof error === 'object' && error !== null && 'code' in error && error.code === 4001)
+            || (duskErr?.submission !== 'unknown' && !isDuskError(error, 'outcome_unknown') && (
+              isDuskError(error, 'user_rejected')
+              || isDuskError(error, 'popup_blocked')
+              || isDuskError(error, 'popup_blocked_cancelled')
+              || isDuskError(error, 'context_changed')
+              || data?.sent === false
+              || code === ERROR_CODES.USER_REJECTED
+              || code === ERROR_CODES.REQUEST_PENDING
+            ))
           throw error
         }
       },

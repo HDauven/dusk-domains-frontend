@@ -1,5 +1,5 @@
 import { captureWalletSession } from '../features/wallet/captureWalletSession'
-import { WalletSessionChangedError } from '../features/wallet/sessionWriteWallet'
+import { WalletSessionChangedError } from '../features/wallet/walletSession'
 import type { useAppRuntime } from './useAppRuntime'
 import type { PendingConfirmation } from './confirmationRead'
 import { useCallback, useState } from 'react'
@@ -7,7 +7,7 @@ import { useDuskDomainWriter } from './useDuskDomainWriter'
 import { useLiveWritePreflight } from './useLiveWritePreflight'
 import { useDuskWalletSession } from '../features/wallet/useDuskWalletSession'
 import { useSelectedAuthority } from '../features/wallet/useSelectedAuthority'
-import { deriveWalletSessionModel } from '../features/wallet/walletStatus'
+import { deriveWalletSessionModel, walletProfileOf, walletProviderChoices } from '../features/wallet/walletStatus'
 
 type AppRuntime = ReturnType<typeof useAppRuntime>
 
@@ -31,8 +31,10 @@ export function useWalletRuntime({
   const expectedWalletChainId = runtimeConfig.liveWritesEnabled ? runtimeConfig.chainId : ''
   const expectedWalletNodeUrl = expectedWalletChainId === 'dusk:0' ? runtimeConfig.nodeUrl : ''
   const {
+    handleDisconnectWallet,
     handleOpenWalletConnection,
     handleRefreshWalletProviders,
+    handleSelectWalletProvider,
     refreshWalletConnectionState,
     refreshWalletSessionState,
     setWalletError,
@@ -45,6 +47,7 @@ export function useWalletRuntime({
 
   const walletSession = deriveWalletSessionModel(walletState, walletDiscoveryReady, expectedWalletChainId, expectedWalletNodeUrl)
   const walletSetupState = walletSession.status
+  const walletChoices = walletDiscoveryReady ? walletProviderChoices(walletState) : []
   const selectedAuthorityState = useSelectedAuthority({
     walletSession,
   })
@@ -77,12 +80,8 @@ export function useWalletRuntime({
     if (!wallet.requestShieldedAddress) throw new Error('This wallet does not expose a shielded receive address.')
 
     const session = captureWalletSession(wallet)
-    if (!session() || wallet.state.selectedProfile?.account !== selectedAddress) throw new WalletSessionChangedError()
-    const shieldedAddress = await wallet.requestShieldedAddress({
-      account: selectedAddress,
-      reason: 'payment_request',
-      label: 'Dusk Domains',
-    })
+    if (!session() || walletProfileOf(wallet.state)?.account !== selectedAddress) throw new WalletSessionChangedError()
+    const shieldedAddress = await wallet.requestShieldedAddress()
     try {
       await refreshWalletSessionState()
     } catch (error) {
@@ -112,8 +111,10 @@ export function useWalletRuntime({
     pendingConfirmation,
     ensureContractAuthorityForLiveWrite,
     ensurePublicBalanceForLiveWrite,
+    handleDisconnectWallet,
     handleOpenWalletConnection,
     handleRefreshWalletProviders,
+    handleSelectWalletProvider,
     referralLookupKey,
     selectedAddress,
     selectedAuthority,
@@ -128,6 +129,8 @@ export function useWalletRuntime({
     walletDiscoveryRefreshing,
     walletError,
     walletBusy,
+    walletChoices,
+    walletPreferredMissing: walletState.preferredProviderMissing,
     walletSession,
     walletSetupState,
     walletState,
