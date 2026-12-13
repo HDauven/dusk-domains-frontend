@@ -159,3 +159,34 @@ it.each([
   expect(result).toEqual({ openModal })
   expect(connect).toHaveBeenCalledTimes(openModal ? 0 : 1)
 })
+
+it('leaves the wallet dialog open for a fresh gesture when a web popup connects on the wrong network', async () => {
+  const connect = vi.fn().mockResolvedValue([])
+  const switchChain = vi.fn()
+  const wallet = walletLike({
+    connect,
+    switchChain,
+    state: { ...walletLike().state, providers: [web], selectedProvider: web },
+  })
+  const first = await performWalletConnectionAction({
+    expectedChainId: 'dusk:3',
+    providerId: web.uuid,
+    refreshWalletConnectionState: vi.fn(),
+    refreshWalletSessionState: async () => 'wrong-network',
+    wallet,
+  })
+  expect(first).toEqual({ openModal: true })
+  expect(connect).toHaveBeenCalledOnce()
+  expect(switchChain).not.toHaveBeenCalled()
+
+  // Clicking "Switch network" runs from a fresh click with status already wrong-network.
+  const second = await performWalletConnectionAction({
+    expectedChainId: 'dusk:3',
+    gesturePrepared: true,
+    refreshWalletConnectionState: async () => 'wrong-network',
+    refreshWalletSessionState: async () => 'connected',
+    wallet,
+  })
+  expect(second).toEqual({ openModal: false })
+  expect(switchChain).toHaveBeenCalledWith({ chainId: 'dusk:3' })
+})

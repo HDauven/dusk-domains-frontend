@@ -38,6 +38,11 @@ export async function performWalletConnectionAction({
     }
     await wallet.connect(providerId ? { ...connectOptions, providerId } : connectOptions)
     status = await refreshWalletSessionState()
+    // Web popups spend their user gesture on connect; keep the dialog open on "Switch network"
+    // so the user's click opens the switch popup without hitting the browser popup blocker.
+    if (status === 'wrong-network' && wallet.state.selectedProvider?.transport === 'web') {
+      return { openModal: true }
+    }
   }
   if (status === 'wrong-network') {
     if (!wallet.switchChain || (!expectedNodeUrl && !expectedChainId)) throw new Error('Switch your wallet to this app’s network, then try again.')

@@ -16,6 +16,7 @@ stars under it stay inert. */
 }
 
 .page > .topbar,
+.page > .wallet-network-banner,
 .page > .runtime-notice,
 .page > .network-status,
 .page > .wallet-dialog,
