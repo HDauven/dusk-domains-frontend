@@ -30,10 +30,17 @@ export async function performWalletConnectionAction({
 }: WalletConnectionActionArgs) {
   // Explicit choices must reach connect in the original click, before any async discovery.
   let status = providerId ? 'disconnected' : await refreshWalletConnectionState()
-  if (status === 'connected') return { openModal: true }
+  if (status === 'connected') {
+    if (gesturePrepared) wallet.closePreparedPopup?.()
+    return { openModal: true }
+  }
   if (status !== 'wrong-network') {
-    if (status === 'missing' || !wallet.connect) throw new Error('No wallet found. Install or enable Dusk Wallet, then try again.')
+    if (status === 'missing' || !wallet.connect) {
+      if (gesturePrepared) wallet.closePreparedPopup?.()
+      throw new Error('No wallet found. Install or enable Dusk Wallet, then try again.')
+    }
     if (!providerId && (!gesturePrepared || !wallet.state.selectedProvider) && walletProviderChoices(wallet.state).length) {
+      if (gesturePrepared) wallet.closePreparedPopup?.()
       return { openModal: true }
     }
     await wallet.connect(providerId ? { ...connectOptions, providerId } : connectOptions)

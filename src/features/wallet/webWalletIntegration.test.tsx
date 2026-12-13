@@ -181,11 +181,10 @@ it('shows missing preference and transport choices, serializes selection and dis
   expect(button(web.name).textContent).toContain('Web wallet')
   await act(async () => {
     button(web.name).click()
-    expect(prepare).toHaveBeenCalledWith({ providerId: web.uuid })
-    expect(prepare).toHaveBeenCalledBefore(connect)
-    expect(open).toHaveBeenCalled()
+    expect(open).toHaveBeenCalledOnce()
+    expect(connect).toHaveBeenCalledWith(expect.objectContaining({ providerId: web.uuid }))
     dialog().onSelectProvider(web.uuid)
-    expect(prepare).toHaveBeenCalledOnce()
+    expect(prepare).not.toHaveBeenCalled()
     expect(connect).toHaveBeenCalledOnce()
   })
   expect(dialog().busy).toBe(true)
@@ -233,24 +232,91 @@ it('labels mobile providers, which cannot be announced by an extension', () => {
 })
 
 it.each([
-  { code: 4001, calls: 1 },
-  { code: 4001, calls: 1, data: { reason: 'popup_blocked_cancelled' }, rejectedMessage: POPUP_BLOCKED_CANCELLED_MESSAGE },
-  { code: 4900, calls: 1, data: { reason: 'popup_blocked' } },
-  { code: 4900, calls: 1, data: { reason: 'coop_or_popup_closed' } },
-  { code: 4900, calls: 1, data: { reason: 'coop_or_handshake_timeout' } },
-  { code: 4001, calls: 1, data: { reason: 'popup_closed' }, rejectedMessage: POPUP_CLOSED_EARLY_MESSAGE },
-  { code: 4001, calls: 1, data: { reason: 'wallet_closed' }, rejectedMessage: POPUP_CLOSED_EARLY_MESSAGE },
-  { code: 4900, calls: 1, data: { reason: 'popup_reloaded' } },
-  { code: 4900, calls: 1, data: { reason: 'opener_unreachable' } },
-  { error: new DuskError('context_changed', 'context changed', { code: 4900 }), calls: 1 },
+  { error: new DuskError('user_rejected', 'User rejected', { code: 4001, submission: 'not_sent' }), calls: 1 },
+  {
+    error: new DuskError('popup_blocked_cancelled', 'Cancelled', {
+      code: 4001,
+      data: { reason: 'popup_blocked_cancelled', sent: false },
+      submission: 'not_sent',
+    }),
+    calls: 1,
+    rejectedMessage: POPUP_BLOCKED_CANCELLED_MESSAGE,
+  },
+  {
+    error: new DuskError('popup_blocked', 'Blocked', {
+      code: 4900,
+      data: { reason: 'popup_blocked', sent: false },
+      submission: 'not_sent',
+    }),
+    calls: 1,
+  },
+  {
+    error: new DuskError('disconnected', 'Closed before ready', {
+      code: 4900,
+      data: { reason: 'coop_or_popup_closed', sent: false },
+      submission: 'not_sent',
+    }),
+    calls: 1,
+  },
+  {
+    error: new DuskError('disconnected', 'Handshake timed out', {
+      code: 4900,
+      data: { reason: 'coop_or_handshake_timeout', sent: false },
+      submission: 'not_sent',
+    }),
+    calls: 1,
+  },
+  {
+    error: new DuskError('user_rejected', 'Popup closed', {
+      code: 4001,
+      data: { reason: 'popup_closed', sent: false },
+      submission: 'not_sent',
+    }),
+    calls: 1,
+    rejectedMessage: POPUP_CLOSED_EARLY_MESSAGE,
+  },
+  {
+    error: new DuskError('user_rejected', 'Wallet closed', {
+      code: 4001,
+      data: { reason: 'wallet_closed', sent: false },
+      submission: 'not_sent',
+    }),
+    calls: 1,
+    rejectedMessage: POPUP_CLOSED_EARLY_MESSAGE,
+  },
+  {
+    error: new DuskError('disconnected', 'Popup reloaded', {
+      code: 4900,
+      data: { reason: 'popup_reloaded', sent: false },
+      submission: 'not_sent',
+    }),
+    calls: 1,
+  },
+  {
+    error: new DuskError('disconnected', 'Opener unreachable', {
+      code: 4900,
+      data: { reason: 'opener_unreachable', sent: false },
+      submission: 'not_sent',
+    }),
+    calls: 1,
+  },
+  { error: new DuskError('context_changed', 'context changed', { code: 4900, submission: 'not_sent' }), calls: 1 },
+  { error: new DuskError('unauthorized', 'Not authorized', { code: 4100, submission: 'not_sent' }), calls: 1 },
   { code: -32603, calls: 1, data: { sent: false } },
   { code: -32002, calls: 1 },
-  { code: 4100, calls: 1, transport: 'web' as const, rdns: 'com.custom.web' },
   { code: 4100, calls: 0, transport: 'extension' as const, rdns: DEFAULT_WEB_WALLET_RDNS },
+  {
+    error: new DuskError('outcome_unknown', 'Uncertain outcome', {
+      code: 4900,
+      data: { reason: 'outcome_unknown', sent: 'unknown' },
+      submission: 'unknown',
+    }),
+    calls: 0,
+  },
   { code: 4900, calls: 0, data: { reason: 'outcome_unknown' } },
   { code: 4900, calls: 0, data: { reason: 'request_timeout' } },
 ])('onNotBroadcast for %j', async ({
-  code, calls, data, error, rejectedMessage, rdns = DEFAULT_WEB_WALLET_RDNS, transport = 'web',
+  code, calls, data, error, rejectedMessage, rdns = DEFAULT_WEB_WALLET_RDNS, transport = 'web' as 'web' | 'extension',
 }) => {
   const selectedProvider = { uuid: 'p1', name: 'Wallet', rdns, icon: '', transport }
   const state: DuskWalletState = {

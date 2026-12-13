@@ -22,12 +22,6 @@ export type SubmitNameWrite = ReturnType<typeof useDuskDomainWriter>
 /** The .dusk name a write changes, or the plain label of an action that changes none, such as a claim. */
 export type WriteSubject = string | { action: string }
 
-const preDispatchPopupReasons = new Set([
-  'popup_blocked', 'popup_blocked_cancelled', 'coop_or_popup_closed',
-  'coop_or_handshake_timeout', 'popup_closed', 'wallet_closed',
-  'popup_reloaded', 'opener_unreachable',
-])
-
 // One wallet write at a time. Preview never submits or simulates a transaction.
 export function useDuskDomainWriter({
   getWorkspaceToken,
@@ -120,25 +114,24 @@ export function useDuskDomainWriter({
         try {
           return await liveDuskDomainsApp.writeContract(params)
         } catch (error) {
-          // Transport failures can hide a broadcast; a local refusal, wallet rejection, explicit
-          // pre-dispatch popup failure, web-popup authorization mismatch (`4100`), or wallet-proven
-          // `data.sent === false` cannot. Keep extension `4100`, outcome_unknown / request_timeout,
-          // and untagged failures conservative as potentially sent.
-          const data = (error as { data?: { reason?: unknown; sent?: unknown } } | null)?.data
+          // Transport failures can hide a broadcast; rely on @dusk/connect's canonical
+          // submission classification ("not_sent" vs fail-closed "unknown"), plus local
+          // pre-dispatch refusals and explicit wire sent === false proofs.
+          const duskErr = isDuskError(error) ? error : null
+          const data = (error as { data?: { sent?: unknown } } | null)?.data
           const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined
-          const webPopupUnauthorized = state.selectedProvider?.transport === 'web'
-            && (isDuskError(error, 'unauthorized') || code === ERROR_CODES.UNAUTHORIZED)
-          const preDispatchPopupFailure = isDuskError(error, 'popup_blocked')
-            || isDuskError(error, 'context_changed')
-            || (typeof data?.reason === 'string' && preDispatchPopupReasons.has(data.reason))
-          walletRejected = isDuskError(error, 'user_rejected')
+          walletRejected = duskErr?.submission === 'not_sent'
             || error instanceof WriteBalanceError
             || error instanceof WalletSessionChangedError
-            || preDispatchPopupFailure
-            || webPopupUnauthorized
-            || data?.sent === false
-            || code === ERROR_CODES.USER_REJECTED
-            || code === ERROR_CODES.REQUEST_PENDING
+            || (duskErr?.submission !== 'unknown' && !isDuskError(error, 'outcome_unknown') && (
+              isDuskError(error, 'user_rejected')
+              || isDuskError(error, 'popup_blocked')
+              || isDuskError(error, 'popup_blocked_cancelled')
+              || isDuskError(error, 'context_changed')
+              || data?.sent === false
+              || code === ERROR_CODES.USER_REJECTED
+              || code === ERROR_CODES.REQUEST_PENDING
+            ))
           throw error
         }
       },

@@ -1,3 +1,5 @@
+import { isDuskError } from '@dusk/connect'
+
 // App presentation / HTTP view model, ported from SDK 0.2.0 (MIT).
 const defaultErrorMessage = 'The request could not be completed. Refresh and try again.'
 
@@ -69,6 +71,10 @@ export function isPopupUserMessage(message: string | undefined): boolean {
 export function userFacingErrorMessage(error: unknown, fallback: string = defaultErrorMessage, context: ErrorContext = {}): string {
   if (error instanceof Error && error.name === 'UnverifiedQuoteError') return QUOTE_AGAIN_MESSAGE
   if (error instanceof Error && error.name === 'UnverifiedContractError') return UNVERIFIED_CONTRACT_MESSAGE
+  if (isDuskError(error, 'outcome_unknown')) return OUTCOME_UNKNOWN_MESSAGE
+  if (isDuskError(error, 'popup_blocked_cancelled')) return POPUP_BLOCKED_CANCELLED_MESSAGE
+  if (isDuskError(error, 'popup_blocked')) return POPUP_BLOCKED_MESSAGE
+  if (isDuskError(error, 'request_pending')) return POPUP_REQUEST_PENDING_MESSAGE
   const reason = (error as { data?: { reason?: unknown } } | null)?.data?.reason
   if (typeof reason === 'string' && Object.hasOwn(POPUP_REASON_MESSAGES, reason)) return POPUP_REASON_MESSAGES[reason]
   if (typeof error === 'object' && error !== null && 'code' in error && error.code === -32002) return POPUP_REQUEST_PENDING_MESSAGE

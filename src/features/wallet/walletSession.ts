@@ -17,7 +17,7 @@ export class WalletSessionChangedError extends Error {
 
 export type WalletSessionState = DuskWalletState & { explicitlyDisconnected: boolean; generation: number }
 
-export function createWalletSession(wallet: DuskWallet, destroyPopup?: () => void) {
+export function createWalletSession(wallet: DuskWallet) {
   clearClaimOwner()
   let explicitlyDisconnected = false
   let destroyed = false
@@ -126,6 +126,7 @@ export function createWalletSession(wallet: DuskWallet, destroyPopup?: () => voi
     get state() { return state() },
     discoverProviders: () => wallet.discoverProviders(),
     prepareGesture: ({ providerId }: { providerId?: string } = {}) => wallet.prepareProviderGesture(providerId),
+    closePreparedPopup: (providerId?: string) => wallet.closePreparedPopup(providerId),
     refresh: () => refresh(),
     async connect(options?: ConnectOptions) {
       const attempt = ++connectionAttempt
@@ -191,7 +192,7 @@ export function createWalletSession(wallet: DuskWallet, destroyPopup?: () => voi
         inFlightShieldedRequest--
       }
     }),
-    switchChain: (params: SwitchChainParams) => wallet.switchNetwork(params),
+    switchChain: (params: SwitchChainParams) => wallet.ensureChain(params),
     subscribe(listener: (state: WalletSessionState) => void) {
       listeners.add(listener)
       listener(state())
@@ -205,7 +206,6 @@ export function createWalletSession(wallet: DuskWallet, destroyPopup?: () => voi
       detach()
       listeners.clear()
       wallet.destroy()
-      destroyPopup?.()
     },
   }
 }

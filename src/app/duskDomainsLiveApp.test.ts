@@ -63,7 +63,7 @@ for (const price of [1n, 7n]) {
       const available = required - shortBy
       const request = provider.request.getMockImplementation()!
       provider.request.mockImplementation(args => args.method === 'dusk_estimateGas'
-        ? Promise.resolve({ median: price.toString() })
+        ? Promise.resolve({ average: price.toString(), max: price.toString(), median: price.toString(), min: price.toString() })
         : args.method === 'dusk_getPublicBalance' ? Promise.resolve({ value: available.toString() }) : request(args))
       const onUpdate = vi.fn()
       const state = await submitDuskDomainWrite({ ...names, prepareIntent: async () => call }, {
@@ -92,7 +92,7 @@ for (const price of [1n, 7n]) {
       const required = quotedLux + (commit.gasLimit + sdk.gasLimit('store', 'register')) * price
       const request = provider.request.getMockImplementation()!
       provider.request.mockImplementation(args => args.method === 'dusk_estimateGas'
-        ? Promise.resolve({ median: price.toString() })
+        ? Promise.resolve({ average: price.toString(), max: price.toString(), median: price.toString(), min: price.toString() })
         : args.method === 'dusk_getPublicBalance' ? Promise.resolve({ value: (required - shortBy).toString() }) : request(args))
       const setCommitTxState = vi.fn()
       const submitNameWrite = Object.assign((_name: string, call: DuskDomainCallMetadata, options: SubmitDuskDomainWriteOptions) =>
@@ -122,7 +122,10 @@ it('keeps the prepared gas price even if the next estimate would increase', asyn
   let estimates = 0
   const request = provider.request.getMockImplementation()!
   provider.request.mockImplementation(args => args.method === 'dusk_estimateGas'
-    ? Promise.resolve({ median: ++estimates === 1 ? '3' : '10' })
+    ? (() => {
+        const v = ++estimates === 1 ? '3' : '10'
+        return Promise.resolve({ average: v, max: v, median: v, min: v })
+      })()
     : args.method === 'dusk_getPublicBalance' ? Promise.resolve({ value: (BigInt(call.deposit) + call.gasLimit * 3n).toString() }) : request(args))
   const state = await submitDuskDomainWrite({ ...names, prepareIntent: async () => call }, {
     contract: 'store', functionName: 'complete_registration', kind: 'write', args: {},

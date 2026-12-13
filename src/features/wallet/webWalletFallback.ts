@@ -1,12 +1,11 @@
-import { createWebPopupProvider, type WebPopupProviderOptions } from '@dusk/connect'
+import { createWebPopupProviderDetail, type DuskWebPopupProviderDetail, type WebPopupProviderOptions } from '@dusk/connect'
 
 export function createWebWalletFallback({ connectUrl, ...options }: {
   connectUrl: string | null
-} & Pick<WebPopupProviderOptions, 'allowLocalHttp' | 'onPopupBlocked' | 'windowRef'>) {
+} & Pick<WebPopupProviderOptions, 'allowLocalHttp' | 'onPopupBlocked' | 'windowRef'>): DuskWebPopupProviderDetail | null {
   if (!connectUrl) return null
   try {
-    const provider = createWebPopupProvider({ ...options, connectUrl })
-    return { info: provider.info, provider }
+    return createWebPopupProviderDetail({ ...options, connectUrl })
   } catch {
     return null
   }

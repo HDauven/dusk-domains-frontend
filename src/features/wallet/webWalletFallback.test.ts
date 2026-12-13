@@ -69,7 +69,7 @@ describe('createWebWalletFallback', () => {
     const blocked = Promise.withResolvers<PopupBlockedContext>()
     const detail = createWebWalletFallback({
       connectUrl: testnet,
-      onPopupBlocked: ctx => { blocked.resolve(ctx); return new Promise(() => {}) },
+      onPopupBlocked: ctx => { blocked.resolve(ctx) },
     })!
     expect(detail.info.transport).toBe('web')
     expect(isWebPopupProvider(detail.provider)).toBe(true)

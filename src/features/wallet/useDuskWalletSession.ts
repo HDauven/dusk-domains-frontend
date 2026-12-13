@@ -89,6 +89,7 @@ export function useDuskWalletSession(
       })
       if (!result.openModal) connectKit.close?.()
     } catch (error) {
+      wallet.closePreparedPopup?.(options.providerId)
       setWalletError(userFacingErrorMessage(error))
     } finally {
       busy.current = false
@@ -112,14 +113,11 @@ export function useDuskWalletSession(
 
   const handleSelectWalletProvider = useCallback(async (providerId: string) => {
     if (busy.current) return
-    // Synchronous inside the click handler so Safari/iOS/Firefox preserve transient user activation.
-    wallet.prepareGesture?.({ providerId })
     await runWalletConnectionAction({ providerId })
-  }, [runWalletConnectionAction, wallet])
+  }, [runWalletConnectionAction])
 
   const handleDisconnectWallet = useCallback(async () => {
     if (busy.current || !wallet.disconnect) return
-    wallet.prepareGesture?.()
     busy.current = true
     setWalletBusy(true)
     setWalletError('')

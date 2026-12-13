@@ -8,6 +8,7 @@ export type DuskWalletLike = {
   refresh: () => Promise<unknown>
   discoverProviders: () => void
   prepareGesture?: (options?: { providerId?: string }) => boolean
+  closePreparedPopup?: (providerId?: string) => void
 }
 
 export type DuskConnectKitLike = {
