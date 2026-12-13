@@ -105,6 +105,14 @@ export function useDuskWalletSession(
       connectKit.open()
       return
     }
+    if (
+      walletDiscoveryReady &&
+      (currentStatus === 'disconnected' || currentStatus === 'locked') &&
+      wallet.state.selectedProvider?.transport === 'web'
+    ) {
+      await runWalletConnectionAction({ providerId: wallet.state.selectedProvider.uuid })
+      return
+    }
     const gesturePrepared = walletDiscoveryReady && currentStatus !== 'connected' && currentStatus !== 'missing'
       ? Boolean(wallet.prepareGesture?.())
       : false

@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import {
   DUSK_ANNOUNCE_PROVIDER_EVENT, DUSK_REQUEST_PROVIDER_EVENT, DUSK_SELECTED_PROVIDER_STORAGE_KEY,
-  DEFAULT_WEB_WALLET_RDNS, DuskError, type DuskWalletState,
+  DEFAULT_WEB_WALLET_RDNS, DuskError, createDuskWallet, type DuskProvider, type DuskWalletState,
 } from '@dusk/connect'
 import { POPUP_PROTOCOL_ID, POPUP_PROTOCOL_VERSION } from '@dusk/connect/popup'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -100,6 +100,8 @@ it('opens and retries synchronously, skips connected clicks and removes StrictMo
     wallet().onOpenWallet()
     expect(open).toHaveBeenCalledOnce()
   })
+  // Even after the blocked connect promise settles, only ONE window.open attempt was made!
+  expect(open).toHaveBeenCalledTimes(1)
   expect(document.querySelector('#popup-blocked-heading')).toBeTruthy()
   const { popup, ready } = approvingPopup()
   open.mockClear().mockReturnValue(popup)
@@ -304,7 +306,14 @@ it.each([
   { error: new DuskError('unauthorized', 'Not authorized', { code: 4100, submission: 'not_sent' }), calls: 1 },
   { code: -32603, calls: 1, data: { sent: false } },
   { code: -32002, calls: 1 },
+  // Raw unwrapped 4100 (without SDK submission classification) stays conservative and keeps the reservation.
   { code: 4100, calls: 0, transport: 'extension' as const, rdns: DEFAULT_WEB_WALLET_RDNS },
+  {
+    error: new DuskError('unauthorized', 'Not authorized', { code: 4100, submission: 'not_sent' }),
+    calls: 1,
+    transport: 'extension' as const,
+    rdns: DEFAULT_WEB_WALLET_RDNS,
+  },
   {
     error: new DuskError('outcome_unknown', 'Uncertain outcome', {
       code: 4900,
@@ -347,5 +356,69 @@ it.each([
   if (rejectedMessage) {
     expect(outcome.status).toBe('rejected')
     expect(userFacingTxMessage(outcome)).toBe(rejectedMessage)
+  }
+})
+
+it('preserves commit reservation when real DuskWallet classifies wrapped 4100+sent:unknown as outcome_unknown and releases on clean 4100', async () => {
+  const contracts = createDuskDomainsRuntimeConfig({}).contracts
+  for (const [mode, expectedCalls] of [['wrapped_unknown', 0], ['clean_4100', 1]] as const) {
+    const provider = {
+      isDusk: true,
+      isAuthorized: true,
+      chainId,
+      profiles: [profile],
+      on() {},
+      off() {},
+      request: vi.fn(async ({ method }: { method: string }): Promise<unknown> => {
+        if (method === 'dusk_profiles') return [profile]
+        if (method === 'dusk_chainId') return chainId
+        if (method === 'dusk_sendTransaction') {
+          if (mode === 'wrapped_unknown') {
+            throw {
+              code: 4100,
+              message: 'Unauthorized',
+              data: { detail: 'outer' },
+              cause: { code: -32603, data: { sent: 'unknown', hash: 'ab'.repeat(32) } },
+            }
+          }
+          throw { code: 4100, message: 'Unauthorized' }
+        }
+        return null
+      }),
+    } as unknown as DuskProvider
+    const sdkWallet = createDuskWallet({ provider, autoRefresh: false, storageKey: null })
+    let writer!: ReturnType<typeof useDuskDomainWriter>
+    function Probe() {
+      writer = useDuskDomainWriter({
+        wallet: { state: sdkWallet.state },
+        chainId,
+        contracts,
+        writeAccess: { readOnly: false, canRegister: true, reason: () => null },
+        liveDuskDomainsApp: {
+          chainId,
+          readContract: vi.fn(),
+          writeContract: async () => {
+            await sdkWallet.sendTransaction({
+              kind: 'contract_call',
+              privacy: 'public',
+              contractId: contracts.store.contractId,
+              fnName: 'commit',
+              fnArgs: '0x00',
+            })
+            return { hash: '00'.repeat(32), wait: async () => ({ status: 'executed' as const, hash: '00'.repeat(32) }) }
+          },
+          prepareIntent: async () => ({
+            role: 'store', contractId: contracts.store.contractId, functionName: 'commit', args: {}, deposit: '0', gasLimit: 5_000_000n,
+          }),
+          prepareContractCall: async () => ({ gas: { limit: '5000000', price: '1' } }),
+        },
+      })
+      return null
+    }
+    renderToStaticMarkup(<Probe />)
+    const onNotBroadcast = vi.fn()
+    await writer('northstar.dusk', { contract: 'store', functionName: 'commit', kind: 'write', args: [] }, { onNotBroadcast })
+    expect(onNotBroadcast).toHaveBeenCalledTimes(expectedCalls)
+    sdkWallet.destroy()
   }
 })
