@@ -47,38 +47,21 @@ export function isMismatchedWebWalletHost(hostname, chainId) {
   return false
 }
 
-/**
- * Standalone Dusk Web Wallet popup endpoint for browsers without an extension.
- * Opt-in via VITE_DUSK_DOMAINS_WEB_WALLET_CONNECT_URL so deploys never point at an unshipped
- * wallet endpoint by default. Validates the same URL invariants as @dusk/connect's popup transport:
- * HTTPS (or loopback HTTP off production chains when VITE_DUSK_DOMAINS_WEB_WALLET_ALLOW_LOCAL_HTTP=true),
- * non-root document path, no credentials/query/fragment, and distinct origin from SITE_URL.
- */
+// Deploy validation also runs the SDK URL check. Keep this reader usable in bare Node.
 export function runtimeWebWallet(env, chainId = runtimeChainId(env)) {
   const raw = runtimeEnvValue(env, 'WEB_WALLET_CONNECT_URL')
-  const allowLocalHttp = /^(true|1|yes|on)$/i.test(runtimeEnvValue(env, 'WEB_WALLET_ALLOW_LOCAL_HTTP')) && !isProductionChain(chainId)
   if (!raw || /^(false|0|no|off|none)$/i.test(raw)) return { connectUrl: null, allowLocalHttp: false }
+  const allowLocalHttp = !isProductionChain(chainId) && /^(true|1|yes|on)$/i.test(runtimeEnvValue(env, 'WEB_WALLET_ALLOW_LOCAL_HTTP'))
+  const invalid = { connectUrl: null, allowLocalHttp }
+  let url
+  try { url = new URL(raw) } catch { return invalid }
+  if (url.username || url.password || url.search || url.hash || !url.pathname || url.pathname === '/') return invalid
+  const localHttp = allowLocalHttp && url.protocol === 'http:' && LOOPBACK_HOSTS.has(url.hostname)
+  if (url.protocol !== 'https:' && !localHttp) return invalid
+  if (isMismatchedWebWalletHost(url.hostname, chainId)) return { connectUrl: null, allowLocalHttp: false }
+  const siteUrl = runtimeEnvValue(env, 'SITE_URL')
   try {
-    const parsed = new URL(raw)
-    if (parsed.username || parsed.password) return { connectUrl: null, allowLocalHttp }
-    if (parsed.search || parsed.hash) return { connectUrl: null, allowLocalHttp }
-    if (!parsed.pathname || parsed.pathname === '/') return { connectUrl: null, allowLocalHttp }
-    const isHttps = parsed.protocol === 'https:'
-    const isLoopbackHttp = parsed.protocol === 'http:' && allowLocalHttp && LOOPBACK_HOSTS.has(parsed.hostname)
-    if (!isHttps && !isLoopbackHttp) return { connectUrl: null, allowLocalHttp }
-    if (isMismatchedWebWalletHost(parsed.hostname, chainId)) {
-      return { connectUrl: null, allowLocalHttp: false }
-    }
-    const siteUrl = runtimeEnvValue(env, 'SITE_URL')
-    if (siteUrl) {
-      try {
-        if (new URL(siteUrl).origin === parsed.origin) return { connectUrl: null, allowLocalHttp }
-      } catch {
-        // Ignore malformed SITE_URL here; runtime also checks window.location.origin.
-      }
-    }
-    return { connectUrl: parsed.href, allowLocalHttp }
-  } catch {
-    return { connectUrl: null, allowLocalHttp }
-  }
+    if (siteUrl && new URL(siteUrl).origin === url.origin) return invalid
+  } catch { /* The popup provider also checks the actual window origin. */ }
+  return { connectUrl: url.href, allowLocalHttp }
 }

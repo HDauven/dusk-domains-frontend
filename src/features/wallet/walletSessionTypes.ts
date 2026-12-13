@@ -4,18 +4,14 @@ export type DuskWalletLike = {
   state: DuskWalletState & { explicitlyDisconnected?: boolean; generation?: number }
   connect?: (options?: DuskConnectOptions) => Promise<DuskProfile[]>
   disconnect?: () => Promise<unknown>
-  requestShieldedAddress?: (params?: { providerId?: string; keepOpenForFlow?: boolean }) => Promise<string>
   switchChain?: (params: SwitchChainParams) => Promise<unknown>
-  ready: () => Promise<unknown>
   refresh: () => Promise<unknown>
-  discoverProviders: () => unknown
-  selectProvider?: (providerId: string) => Promise<unknown>
-  prepareGesture?: (options?: { keepOpenForFlow?: boolean; providerId?: string | null }) => boolean
+  discoverProviders: () => void
+  prepareGesture?: (options?: { providerId?: string }) => boolean
 }
 
 export type DuskConnectKitLike = {
   wallet: DuskWalletLike
-  activate?: () => void
   close?: () => void
   open: () => void
   destroy: () => void

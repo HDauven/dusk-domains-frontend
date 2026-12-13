@@ -11,13 +11,10 @@ const WALLET_TRANSPORT_LABEL: Record<string, string> = {
   mobile: 'Mobile wallet',
 }
 
-function walletChoiceMeta(choice: DuskProviderInfo, countsByTransport: Map<string, number>) {
-  const effectiveTransport = choice.transport ?? 'extension'
-  const label = WALLET_TRANSPORT_LABEL[effectiveTransport]
+function walletChoiceMeta(choice: DuskProviderInfo, counts: Map<string, number>) {
+  const label = WALLET_TRANSPORT_LABEL[choice.transport]
   if (!label) return choice.rdns || 'Available'
-  return (countsByTransport.get(effectiveTransport) ?? 0) > 1 && choice.rdns
-    ? `${label} · ${choice.rdns}`
-    : label
+  return (counts.get(choice.transport) ?? 0) > 1 && choice.rdns ? `${label} · ${choice.rdns}` : label
 }
 
 export function WalletDialog({
@@ -26,7 +23,7 @@ export function WalletDialog({
   error,
   status,
   address,
-  choices = [],
+  choices,
   preferredMissing,
   onClose,
   onConnect,
@@ -39,29 +36,23 @@ export function WalletDialog({
   error: string
   status: WalletConnectionStatus
   address: string
-  choices?: DuskProviderInfo[]
-  preferredMissing?: boolean
+  choices: readonly DuskProviderInfo[]
+  preferredMissing: boolean
   onClose: () => void
   onConnect: () => void
-  onSelectProvider?: (providerId: string) => void
+  onSelectProvider: (providerId: string) => void
   onDisconnect: () => void
   onReferrals: () => void
 }) {
   const connected = status === 'connected'
-  const showChooser = !connected && choices.length > 0 && Boolean(onSelectProvider)
-  const countsByTransport = new Map<string, number>()
-  if (showChooser) {
-    for (const choice of choices) {
-      const effectiveTransport = choice.transport ?? 'extension'
-      countsByTransport.set(effectiveTransport, (countsByTransport.get(effectiveTransport) ?? 0) + 1)
-    }
-  }
-  const previousMissing = preferredMissing ?? choices.length === 1
+  const showChooser = !connected && choices.length > 0
+  const counts = new Map<string, number>()
+  for (const { transport } of choices) counts.set(transport, (counts.get(transport) ?? 0) + 1)
   const heading = connected ? 'Your wallet' : showChooser ? 'Choose a wallet' : walletActionLabel(status)
   const subtitle = busy
     ? 'Continue in Dusk Wallet.'
     : showChooser
-      ? (previousMissing ? 'Your previous wallet isn’t available. Choose a wallet to continue.' : 'Choose how to connect to Dusk Domains.')
+      ? (preferredMissing ? 'Your previous wallet isn’t available. Choose a wallet to continue.' : 'Choose how to connect to Dusk Domains.')
       : status === 'wrong-network'
         ? 'Switch your wallet to this app’s network.'
         : status === 'locked'
@@ -79,10 +70,10 @@ export function WalletDialog({
             key={choice.uuid}
             className="wallet-choice"
             disabled={busy}
-            onClick={() => onSelectProvider?.(choice.uuid)}
+            onClick={() => onSelectProvider(choice.uuid)}
           >
             <span className="wallet-choice-name">{choice.name}</span>
-            <span className="wallet-choice-meta">{walletChoiceMeta(choice, countsByTransport)}</span>
+            <span className="wallet-choice-meta">{walletChoiceMeta(choice, counts)}</span>
           </Button>
         ))}
       </div>
@@ -100,12 +91,11 @@ export function WalletDialog({
   </Dialog>
 }
 
-export function PopupBlockedDialog({ open, onOpen, onCancel }: {
-  open: boolean
+export function PopupBlockedDialog({ onOpen, onCancel }: {
   onOpen: () => void
   onCancel: () => void
 }) {
-  return <Dialog open={open} onClose={onCancel} labelledBy="popup-blocked-heading" className="wallet-dialog">
+  return <Dialog open onClose={onCancel} labelledBy="popup-blocked-heading" className="wallet-dialog">
     <h2 id="popup-blocked-heading">Continue in Dusk Wallet</h2>
     <p>Your browser blocked the Dusk Wallet window. Click below to open it and finish your request.</p>
     <div className="wallet-dialog-actions">

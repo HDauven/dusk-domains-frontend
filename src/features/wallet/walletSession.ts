@@ -1,12 +1,10 @@
 import {
-  DuskWallet,
+  type DuskWallet,
   isDuskError,
-  isWebPopupProvider,
   type ConnectOptions,
   type DuskProvider,
+  type DuskProfile,
   type DuskWalletState,
-  type PrepareFromGestureOptions,
-  type RequestShieldedAddressParams,
   type SwitchChainParams,
 } from '@dusk/connect'
 import { clearClaimOwner, rememberClaimOwner } from './claimOwner'
@@ -19,22 +17,7 @@ export class WalletSessionChangedError extends Error {
 
 export type WalletSessionState = DuskWalletState & { explicitlyDisconnected: boolean; generation: number }
 
-const MAX_REFRESH_RACE_RETRIES = 8
-
-const isRefreshRace = (error: unknown) =>
-  isDuskError(error, 'session_changed') || isDuskError(error, 'network_changed')
-
-const disconnectedStateOf = (base: DuskWalletState, explicitlyDisconnected: boolean, generation: number): WalletSessionState => ({
-  ...base,
-  session: { status: 'disconnected' },
-  explicitlyDisconnected,
-  generation,
-})
-
-export function createWalletSession(
-  wallet = new DuskWallet({ autoRefresh: false }),
-  lifecycle: { activate?: () => void; destroy?: () => void } = {},
-) {
+export function createWalletSession(wallet: DuskWallet, destroyPopup?: () => void) {
   clearClaimOwner()
   let explicitlyDisconnected = false
   let destroyed = false
@@ -48,11 +31,12 @@ export function createWalletSession(
   const listeners = new Set<(state: WalletSessionState) => void>()
   const events = ['connect', 'disconnect', 'accountsChanged', 'profilesChanged', 'chainChanged', 'duskNodeChanged', 'lock'] as const
 
-  const state = (): WalletSessionState => (
-    explicitlyDisconnected || current.session.status === 'disconnected'
-      ? disconnectedStateOf(current, explicitlyDisconnected, generation)
-      : { ...current, explicitlyDisconnected, generation }
-  )
+  const state = (): WalletSessionState => ({
+    ...current,
+    session: explicitlyDisconnected ? { status: 'disconnected' } : current.session,
+    explicitlyDisconnected,
+    generation,
+  })
   const publish = () => listeners.forEach(listener => listener(state()))
 
   const refresh = (fresh = false): Promise<WalletSessionState> => {
@@ -61,26 +45,15 @@ export function createWalletSession(
       return activeRefresh
     }
     activeRefresh = Promise.resolve().then(async () => {
-      let raceRetries = 0
       do {
         queuedRefresh = false
         const started = generation
-        try {
-          const refreshed = await wallet.refresh()
-          if (started === generation && !destroyed) {
-            raceRetries = 0
-            current = refreshed
-            clearClaimOwner()
-            if (!explicitlyDisconnected) rememberClaimOwner(current)
-            publish()
-          } else if (queuedRefresh && !destroyed) {
-            if (raceRetries >= MAX_REFRESH_RACE_RETRIES) break
-            raceRetries++
-          }
-        } catch (error) {
-          if (!isRefreshRace(error) || raceRetries >= MAX_REFRESH_RACE_RETRIES) throw error
-          raceRetries++
-          if (!destroyed) queuedRefresh = true
+        const refreshed = await wallet.refresh()
+        if (started === generation && !destroyed) {
+          current = refreshed
+          clearClaimOwner()
+          if (!explicitlyDisconnected) rememberClaimOwner(current)
+          publish()
         }
       } while (queuedRefresh && !destroyed)
       return state()
@@ -90,8 +63,7 @@ export function createWalletSession(
 
   const isSameProfileShieldedEnrichment = (payload: unknown): boolean => {
     if (inFlightShieldedRequest <= 0 || explicitlyDisconnected || current.session.status !== 'connected') return false
-    if (!Array.isArray(payload) || payload.length === 0) return false
-    const first = payload[0] as { account?: unknown; profileId?: unknown; shieldedAddress?: unknown } | null
+    const first = Array.isArray(payload) ? payload[0] as Partial<DuskProfile> : null
     if (!first || typeof first !== 'object') return false
     return first.account === current.session.profile.account
       && first.profileId === current.session.profile.profileId
@@ -99,13 +71,7 @@ export function createWalletSession(
       && first.shieldedAddress.trim().length > 0
   }
 
-  const eventHandlers = new Map<(typeof events)[number], (payload?: unknown) => void>()
-  const onProviderEvent = (event?: (typeof events)[number], payload?: unknown) => {
-    if (event === 'profilesChanged' && isSameProfileShieldedEnrichment(payload)) {
-      current = wallet.state
-      publish()
-      return
-    }
+  const onProviderEvent = () => {
     generation++
     clearClaimOwner()
     current = {
@@ -115,26 +81,23 @@ export function createWalletSession(
     publish()
     void refresh(true).catch(() => {})
   }
-  for (const event of events) {
-    eventHandlers.set(event, (payload?: unknown) => onProviderEvent(event, payload))
+  const onProfilesChanged = (payload: unknown) => {
+    if (!isSameProfileShieldedEnrichment(payload)) return onProviderEvent()
+    current = wallet.state
+    publish()
   }
+  const handler = (event: string) => event === 'profilesChanged' ? onProfilesChanged : onProviderEvent
+  const detach = () => events.forEach(event => provider?.off(event, handler(event)))
 
   const unsubscribe = wallet.subscribe((next) => {
-    const providerChanged = wallet.provider !== provider
-    if (providerChanged) {
-      events.forEach(event => provider?.off?.(event, eventHandlers.get(event)!))
+    if (wallet.provider !== provider) {
+      detach()
       provider = wallet.provider
-      events.forEach(event => provider?.on?.(event, eventHandlers.get(event)!))
-      onProviderEvent()
+      events.forEach(event => provider?.on(event, handler(event)))
+      return onProviderEvent()
     }
-    current = {
-      ...current,
-      ready: next.ready,
-      providers: next.providers,
-      selectedProvider: next.selectedProvider,
-      preferredProviderMissing: next.preferredProviderMissing,
-      capabilities: next.capabilities,
-    }
+    // Publish discovery changes immediately, but only expose profiles after session checks.
+    current = { ...next, session: current.session }
     publish()
   })
 
@@ -153,35 +116,16 @@ export function createWalletSession(
       }
     }
     try {
-      const result = await read()
+      return await read()
+    } finally {
       checkSession()
-      return result
-    } catch (error) {
-      checkSession()
-      throw error
     }
   }
 
   return {
     get state() { return state() },
-    activate: () => { if (!destroyed) lifecycle.activate?.() },
-    ready: async () => { await Promise.resolve(); return state() },
     discoverProviders: () => wallet.discoverProviders(),
-    async selectProvider(providerId: string) {
-      wallet.selectProvider(providerId)
-      if (!destroyed) {
-        current = wallet.state
-        publish()
-      }
-      return state()
-    },
-    prepareGesture: (options?: PrepareFromGestureOptions & { providerId?: string | null }) => {
-      const { providerId, ...prepOpts } = options ?? {}
-      if (typeof wallet.prepareProviderGesture === 'function') {
-        return wallet.prepareProviderGesture(providerId ?? undefined, prepOpts)
-      }
-      return isWebPopupProvider(wallet.provider) ? wallet.provider.prepareFromGesture(prepOpts) : false
-    },
+    prepareGesture: ({ providerId }: { providerId?: string } = {}) => wallet.prepareProviderGesture(providerId),
     refresh: () => refresh(),
     async connect(options?: ConnectOptions) {
       const attempt = ++connectionAttempt
@@ -214,19 +158,17 @@ export function createWalletSession(
         rememberClaimOwner(current)
         publish()
       } catch (error) {
-        if (isDuskError(error, 'session_changed')) {
-          await refresh(true).catch(() => {})
-          if (attempt === connectionAttempt) explicitlyDisconnected = wasDisconnected
-          clearClaimOwner()
-          publish()
+        const sessionChanged = isDuskError(error, 'session_changed')
+        if (sessionChanged) await refresh(true).catch(() => {})
+        if (attempt === connectionAttempt) explicitlyDisconnected = wasDisconnected
+        clearClaimOwner()
+        publish()
+        if (sessionChanged) {
           if (attempt === connectionAttempt && !destroyed && current.session.status !== 'connected') {
             throw new Error('Unlock your wallet and try again.', { cause: error })
           }
           throw new WalletSessionChangedError()
         }
-        if (attempt === connectionAttempt) explicitlyDisconnected = wasDisconnected
-        clearClaimOwner()
-        publish()
         throw error
       }
       const next = state()
@@ -241,11 +183,10 @@ export function createWalletSession(
       return wallet.disconnect()
     },
     getPublicBalance: () => readForSession(() => wallet.getPublicBalance()),
-    requestShieldedAddress: (params?: RequestShieldedAddressParams) => readForSession(async () => {
+    requestShieldedAddress: () => readForSession(async () => {
       inFlightShieldedRequest++
       try {
-        const res = await wallet.requestShieldedAddress(params)
-        return res.address
+        return (await wallet.requestShieldedAddress()).address
       } finally {
         inFlightShieldedRequest--
       }
@@ -261,10 +202,10 @@ export function createWalletSession(
       destroyed = true
       generation++
       unsubscribe()
-      events.forEach(event => provider?.off?.(event, eventHandlers.get(event)!))
+      detach()
       listeners.clear()
       wallet.destroy()
-      lifecycle.destroy?.()
+      destroyPopup?.()
     },
   }
 }

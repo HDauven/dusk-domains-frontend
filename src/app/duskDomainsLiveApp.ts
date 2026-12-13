@@ -105,7 +105,6 @@ export function createDuskDomainsLiveApp(options: {
   runtimeConfig: DuskDomainsRuntimeConfig
   wallet: DuskWallet
   session: Pick<DuskWalletLike, 'state'>
-  autoConnect?: boolean
 }) {
   if (!canUseLiveDuskDomainsWrites(options.runtimeConfig))
     throw new Error('Dusk Domains live writes require configured contract IDs and live writes enabled.')
@@ -216,12 +215,7 @@ export function createDuskDomainsLiveApp(options: {
       const call = frozenPayload(params.args)
       await verifyTarget(c, call)
       const prepared = await signing(c, () => createDuskDomainsConnectApp(options.wallet, c.release).prepare(call))
-      let balance: { value?: string } | null
-      try {
-        balance = await options.wallet.getPublicBalance()
-      } catch {
-        balance = null
-      }
+      const balance = await options.wallet.getPublicBalance().catch(() => null)
       const funds = checkPublicBalanceForWrite({ balanceLux: balance?.value, prepared, followedBy: params.followedBy, action: params.functionName })
       if (!funds.ok) throw new WriteBalanceError(funds)
       return prepared
@@ -257,7 +251,7 @@ export function createDuskDomainsLiveApp(options: {
       const c = await client()
       const call = frozenPayload(params.args)
       await verifyTarget(c, call)
-      return await signing(c, () => createDuskDomainsConnectApp(scopedWallet, c.release, {
+      return signing(c, () => createDuskDomainsConnectApp(scopedWallet, c.release, {
         gasPrice: params.gas?.price === undefined ? undefined : BigInt(params.gas.price),
       }).submit(call))
     },

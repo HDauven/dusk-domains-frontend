@@ -3,60 +3,51 @@ import {
   userFacingErrorMessage,
   type DuskWalletState,
 } from '../../names/internal'
-import type { DuskConnectKitLike, DuskWalletLike } from './walletSessionTypes'
+import type { DuskConnectKitLike } from './walletSessionTypes'
 
 export function useWalletBootstrap({
   connectKit,
   setWalletDiscoveryReady,
   setWalletError,
   setWalletState,
-  wallet,
 }: {
   connectKit: DuskConnectKitLike
   setWalletDiscoveryReady: Dispatch<SetStateAction<boolean>>
   setWalletError: Dispatch<SetStateAction<string>>
   setWalletState: Dispatch<SetStateAction<DuskWalletState>>
-  wallet: DuskWalletLike
 }) {
-  const destroyTimerRef = useRef<ReturnType<typeof globalThis.setTimeout> | null>(null)
+  const activeKit = useRef<DuskConnectKitLike | null>(null)
 
   useEffect(() => {
     let mounted = true
-    if (destroyTimerRef.current) {
-      globalThis.clearTimeout(destroyTimerRef.current)
-      destroyTimerRef.current = null
-    }
-
-    connectKit.activate?.()
+    activeKit.current = connectKit
+    const { wallet } = connectKit
     const unsubscribe = connectKit.subscribe((nextState) => {
       globalThis.queueMicrotask(() => {
         if (mounted) setWalletState(nextState)
       })
     })
-    void wallet.ready()
-      .then(() => { wallet.discoverProviders() })
-      .then(() => wallet.refresh())
-      .then(() => {
+    async function discover() {
+      try {
+        wallet.discoverProviders()
+        await wallet.refresh()
+      } catch (error) {
+        if (mounted) setWalletError(userFacingErrorMessage(error))
+      } finally {
         if (mounted) {
           setWalletState(wallet.state)
           setWalletDiscoveryReady(true)
         }
-      })
-      .catch((error: unknown) => {
-        if (mounted) {
-          setWalletError(userFacingErrorMessage(error))
-          setWalletState(wallet.state)
-          setWalletDiscoveryReady(true)
-        }
-      })
+      }
+    }
+    void discover()
 
     return () => {
       mounted = false
       unsubscribe()
-      destroyTimerRef.current = globalThis.setTimeout(() => {
-        connectKit.destroy()
-        destroyTimerRef.current = null
-      }, 0)
+      activeKit.current = null
+      // StrictMode immediately remounts the same kit. A replaced kit still needs cleanup.
+      queueMicrotask(() => { if (activeKit.current !== connectKit) connectKit.destroy() })
     }
-  }, [connectKit, setWalletDiscoveryReady, setWalletError, setWalletState, wallet])
+  }, [connectKit, setWalletDiscoveryReady, setWalletError, setWalletState])
 }

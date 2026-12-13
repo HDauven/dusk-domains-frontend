@@ -25,7 +25,7 @@ export async function checkAppShell(page) {
         },
         wallet: {
           onOpenWallet:()=>{},
-          walletState:{accounts:[]},
+          walletState:{session:{status:'locked',network:null}},
           walletStatus:'locked',
         },
       },el('h1',null,mainView))
@@ -80,13 +80,16 @@ export async function checkAppShell(page) {
     const { React, root } = window
     const { useDuskWalletSession } = await import('/src/features/wallet/useDuskWalletSession.ts')
     const { AppShell } = await import('/src/app/AppShell.tsx')
-    const { walletConnectionStatus } = await import('/src/features/wallet/walletStatus.ts')
-    const state = { accounts:[],profiles:[],availableProviders:[],installed:true,authorized:false,selectedAddress:null,chainId:'dusk:0' }
+    const { walletConnectionStatus, walletProfileOf } = await import('/src/features/wallet/walletStatus.ts')
+    const provider = { uuid: 'test', name: 'Dusk Wallet', rdns: 'network.dusk.wallet', transport: 'extension', icon: '' }
+    const state = { providers: [provider], selectedProvider: provider, session: { status: 'disconnected' } }
     window.walletRequests = 0
-    const wallet = {state,ready:async()=>{},refresh:async()=>{},discoverProviders:async()=>{},connect:()=>{
+    const wallet = {state,refresh:async()=>{},discoverProviders:()=>{},connect:()=>{
         window.walletRequests++
         return new Promise((resolve,reject) => { window.rejectWallet = () => reject(new Error('User rejected the request')); window.approveWallet = () => {
-            state.authorized=true;state.selectedAddress='ocXXBAafr7abcdefghijklmnopqrstuvwxyzBRM4eF';state.accounts=[state.selectedAddress];state.profiles=[{account:state.selectedAddress}];state.selectedProfile=state.profiles[0];resolve(state.profiles)
+            const profile = { account: 'ocXXBAafr7abcdefghijklmnopqrstuvwxyzBRM4eF', profileId: 'primary' }
+            wallet.state = { ...state, session: { status: 'connected', profile, profiles: [profile], network: { chainId: 'dusk:0' } } }
+            resolve([profile])
           } })
       }}
     function Wallet() {
@@ -111,7 +114,8 @@ export async function checkAppShell(page) {
           walletState:session.walletState,
           walletStatus:walletConnectionStatus(session.walletState,true,'dusk:0'),
           walletDialog:{open,busy:session.walletBusy,error:session.walletError,
-            status:walletConnectionStatus(session.walletState,true,'dusk:0'),address:session.walletState.selectedAddress??'',
+            status:walletConnectionStatus(session.walletState,true,'dusk:0'),address:walletProfileOf(session.walletState)?.account??'',
+            choices:[],preferredMissing:false,onSelectProvider:session.handleSelectWalletProvider,
             onClose:kit.close,onConnect:session.handleOpenWalletConnection,onDisconnect:()=>{window.disconnected=true;kit.close()},onReferrals:()=>{}},
         },
       },

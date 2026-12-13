@@ -3,24 +3,18 @@ import type { DuskWalletLike } from './walletSessionTypes'
 // Capture values from the immutable wallet snapshot. Generation also detects A → B → A.
 export function captureWalletSession(wallet: Pick<DuskWalletLike, 'state'>, includeGeneration = true) {
   const { session, selectedProvider, generation } = wallet.state
-  const account = session.status === 'connected' ? session.profile.account : undefined
-  const profileId = session.status === 'connected' ? session.profile.profileId : undefined
-  const chainId = session.status === 'disconnected' ? null : session.network?.chainId ?? null
-  const providerId = selectedProvider?.uuid ?? null
+  if (session.status !== 'connected' || !session.profile.account) return () => false
+  const { account, profileId } = session.profile
+  const providerId = selectedProvider?.uuid
+  const chainId = session.network?.chainId
   return () => {
     const state = wallet.state
-    const nextAccount = state.session.status === 'connected' ? state.session.profile.account : undefined
-    const nextProfileId = state.session.status === 'connected' ? state.session.profile.profileId : undefined
-    const nextChainId = state.session.status === 'disconnected' ? null : state.session.network?.chainId ?? null
-    return Boolean(
-      account
-      && state.session.status === 'connected'
+    return state.session.status === 'connected'
       && !state.explicitlyDisconnected
-      && nextAccount === account
-      && nextProfileId === profileId
-      && (state.selectedProvider?.uuid ?? null) === providerId
-      && nextChainId === chainId
-      && (!includeGeneration || state.generation === generation),
-    )
+      && state.session.profile.account === account
+      && state.session.profile.profileId === profileId
+      && state.selectedProvider?.uuid === providerId
+      && state.session.network?.chainId === chainId
+      && (!includeGeneration || state.generation === generation)
   }
 }

@@ -48,7 +48,6 @@ export function useWalletRuntime({
   const walletSession = deriveWalletSessionModel(walletState, walletDiscoveryReady, expectedWalletChainId, expectedWalletNodeUrl)
   const walletSetupState = walletSession.status
   const walletChoices = walletDiscoveryReady ? walletProviderChoices(walletState) : []
-  const walletPreferredMissing = Boolean(walletState.preferredProviderMissing)
   const selectedAuthorityState = useSelectedAuthority({
     walletSession,
   })
@@ -131,7 +130,7 @@ export function useWalletRuntime({
     walletError,
     walletBusy,
     walletChoices,
-    walletPreferredMissing,
+    walletPreferredMissing: walletState.preferredProviderMissing,
     walletSession,
     walletSetupState,
     walletState,

@@ -28,7 +28,6 @@ async function fixture(initialProfiles = [{ account: 'A', profileId: 'primary' }
   const base = new DuskWallet({ provider: provider as unknown as DuskProvider, storageKey: null, autoRefresh: false })
   const wallet = createWalletSession(base)
   cleanups.push(wallet.destroy)
-  await wallet.ready()
   await wallet.refresh()
   provider.request.mockClear()
   return { wallet, base, provider, emit }
@@ -109,6 +108,37 @@ it('requires authorization and a selected profile even if old accounts remain', 
   const { wallet } = await fixture()
   expect(deriveWalletSessionModel({ ...wallet.state, session: { status: 'disconnected' } }, true)).toMatchObject({ status: 'disconnected', selectedAddress: '', canSign: false })
   expect(deriveWalletSessionModel({ ...wallet.state, session: { status: 'locked', network: null } }, true)).toMatchObject({ status: 'locked', selectedAddress: '', canSign: false })
+})
+
+it('accepts only requested shielded enrichment of the current profile without invalidating the session', async () => {
+  const { wallet, provider, emit } = await fixture()
+  const profile = provider.profiles[0]
+  const enriched = { ...profile, shieldedAddress: '3vShielded1' }
+  const approve = (next: typeof profile & { shieldedAddress?: string }) => {
+    provider.request.mockImplementationOnce(async ({ method }) => {
+      expect(method).toBe('dusk_requestShieldedAddress')
+      emit('profilesChanged', [next])
+      return { ...next, address: enriched.shieldedAddress }
+    })
+    return wallet.requestShieldedAddress()
+  }
+
+  const generation = wallet.state.generation
+  await expect(approve(enriched)).resolves.toBe(enriched.shieldedAddress)
+  expect(wallet.state.generation).toBe(generation)
+  expect(walletProfileOf(wallet.state)).toEqual(enriched)
+  emit('profilesChanged', [{ ...enriched, shieldedAddress: '3vUnsolicited' }])
+  expect(wallet.state.generation).toBeGreaterThan(generation)
+
+  for (const invalid of [
+    { ...enriched, account: 'B' }, { ...enriched, profileId: 'secondary' },
+    profile, { ...profile, shieldedAddress: '   ' },
+  ]) {
+    await wallet.refresh()
+    const before = wallet.state.generation
+    await expect(approve(invalid)).rejects.toThrow('wallet session changed')
+    expect(wallet.state.generation).toBeGreaterThan(before)
+  }
 })
 
 it.each(['balance', 'shielded address'])('drops a %s from a session that disconnected and reconnected', async kind => {

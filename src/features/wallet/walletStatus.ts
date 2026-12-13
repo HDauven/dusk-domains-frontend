@@ -1,4 +1,4 @@
-import type { DuskProviderInfo, DuskWalletState } from '../../names/internal'
+import type { DuskWalletState } from '../../names/internal'
 
 export type WalletConnectionStatus = 'detecting' | 'missing' | 'disconnected' | 'locked' | 'wrong-network' | 'connected'
 
@@ -70,10 +70,6 @@ export {
   walletSetupActionTitle,
 } from './walletCopy'
 
-export function selectedWalletProviderName(state: DuskWalletState) {
-  return state.selectedProvider?.name ?? 'Dusk Wallet'
-}
-
 export function walletCanSign(state: DuskWalletState, selectedAddress: string) {
   return Boolean(selectedAddress && state.session.status === 'connected' && state.session.profile.account === selectedAddress)
 }
@@ -82,23 +78,14 @@ export function walletProviderDetected(state: DuskWalletState) {
   return Boolean(state.selectedProvider || state.providers.length > 0)
 }
 
-export function walletProviderChoices(state: DuskWalletState): DuskProviderInfo[] {
-  if (state.session.status !== 'disconnected') return []
-  const providers = [...state.providers]
-  if (providers.length > 1 || (!state.selectedProvider && providers.length > 0)) {
-    return providers
-  }
-  return []
-}
-
-function walletChainMatchesExpected(walletChainId: string, expectedChainId: string) {
-  const walletChain = normalizeChainId(walletChainId)
-  const expectedChain = normalizeChainId(expectedChainId)
-  return !walletChain || !expectedChain || walletChain === expectedChain
+export function walletProviderChoices({ session, providers, selectedProvider }: DuskWalletState) {
+  return session.status === 'disconnected' && (providers.length > 1 || !selectedProvider) ? providers : []
 }
 
 export function walletNetworkMatchesExpected(state: DuskWalletState, expectedChainId = '', expectedNodeUrl = '') {
-  if (!walletChainMatchesExpected(walletChainIdOf(state), expectedChainId)) return false
+  const chain = walletChainIdOf(state)
+  const expectedChain = normalizeChainId(expectedChainId)
+  if (chain && expectedChain && chain !== expectedChain) return false
   const currentNode = walletNodeUrlOf(state)
   const expectedNode = normalizeWalletNodeUrl(expectedNodeUrl)
   return !currentNode || !expectedNode || currentNode === expectedNode

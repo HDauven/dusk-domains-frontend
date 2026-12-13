@@ -95,7 +95,7 @@ export function AppShell({ networkStatus, pendingConfirmation, pause = unpaused,
       </main>
 
       {walletDialog ? <WalletDialog {...walletDialog} /> : null}
-      {blockedPopup ? <PopupBlockedDialog open onOpen={blockedPopup.open} onCancel={blockedPopup.cancel} /> : null}
+      {blockedPopup ? <PopupBlockedDialog onOpen={blockedPopup.open} onCancel={blockedPopup.cancel} /> : null}
 
       <SiteFooter links={launchLinks} onMainViewChange={onMainViewChange} />
     </div>

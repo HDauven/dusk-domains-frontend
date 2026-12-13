@@ -200,10 +200,9 @@ async function fixture(chainId = 'dusk:2', client?: sdk.FrozenClient) {
   cleanups.push(session.destroy)
   const emit = (event: string, value?: unknown) => listeners.get(event)?.forEach(callback => callback(value))
   emit('duskNodeChanged', { chainId, nodeUrl: 'http://127.0.0.1:18181/' })
-  await session.ready()
   await session.refresh()
   const runtimeConfig = { ...config, chainId, nodeUrl: 'http://127.0.0.1:18181/' } as DuskDomainsRuntimeConfig
-  const { names } = createDuskDomainsLiveApp({ runtimeConfig, wallet: base, session, autoConnect: false })
+  const { names } = createDuskDomainsLiveApp({ runtimeConfig, wallet: base, session })
   const write = () => names.writeContract({ contract: contracts.store, functionName: 'commit', args: storeCommitCall(contracts.store.contractId,{hash:Array(32).fill(1)}) })
   provider.request.mockClear()
   return { provider, session, emit, write, info, names, release }

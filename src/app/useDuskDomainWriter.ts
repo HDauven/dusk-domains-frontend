@@ -22,6 +22,12 @@ export type SubmitNameWrite = ReturnType<typeof useDuskDomainWriter>
 /** The .dusk name a write changes, or the plain label of an action that changes none, such as a claim. */
 export type WriteSubject = string | { action: string }
 
+const preDispatchPopupReasons = new Set([
+  'popup_blocked', 'popup_blocked_cancelled', 'coop_or_popup_closed',
+  'coop_or_handshake_timeout', 'popup_closed', 'wallet_closed',
+  'popup_reloaded', 'opener_unreachable',
+])
+
 // One wallet write at a time. Preview never submits or simulates a transaction.
 export function useDuskDomainWriter({
   getWorkspaceToken,
@@ -119,22 +125,12 @@ export function useDuskDomainWriter({
           // `data.sent === false` cannot. Keep extension `4100`, outcome_unknown / request_timeout,
           // and untagged failures conservative as potentially sent.
           const data = (error as { data?: { reason?: unknown; sent?: unknown } } | null)?.data
-          const reason = data?.reason
           const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined
-          const isWebPopup = state.selectedProvider?.transport === 'web'
-          const webPopupUnauthorized = isWebPopup
+          const webPopupUnauthorized = state.selectedProvider?.transport === 'web'
             && (isDuskError(error, 'unauthorized') || code === ERROR_CODES.UNAUTHORIZED)
-          const preDispatchPopupFailure =
-            isDuskError(error, 'popup_blocked')
+          const preDispatchPopupFailure = isDuskError(error, 'popup_blocked')
             || isDuskError(error, 'context_changed')
-            || reason === 'popup_blocked'
-            || reason === 'popup_blocked_cancelled'
-            || reason === 'coop_or_popup_closed'
-            || reason === 'coop_or_handshake_timeout'
-            || reason === 'popup_closed'
-            || reason === 'wallet_closed'
-            || reason === 'popup_reloaded'
-            || reason === 'opener_unreachable'
+            || (typeof data?.reason === 'string' && preDispatchPopupReasons.has(data.reason))
           walletRejected = isDuskError(error, 'user_rejected')
             || error instanceof WriteBalanceError
             || error instanceof WalletSessionChangedError

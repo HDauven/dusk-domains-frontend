@@ -6,6 +6,7 @@ import { useAppRuntime } from './useAppRuntime'
 import { useRegistrationAppState } from './useRegistrationAppState'
 import { openingRoute } from './routes'
 import { useSearchAppState } from './useSearchAppState'
+import { walletChainIdOf, walletProfileOf } from '../features/wallet/walletStatus'
 import { useWalletRuntime } from './useWalletRuntime'
 
 export function useAppCoreRuntimes(env: DuskDomainsRuntimeEnv) {
@@ -38,18 +39,19 @@ export function useAppCoreRuntimes(env: DuskDomainsRuntimeEnv) {
     ensurePublicBalanceForLiveWrite,
     handleOpenWalletConnection,
     referralLookupKey,
+    selectedAddress,
     selectedAuthority,
     selectedTypedPrincipalKey,
     selectedTypedPrincipalResult,
     submitNameWrite,
     walletSession,
+    walletState,
   } = walletRuntime
-  const session = walletRuntime.walletState.session
-  const sessionChain = session && session.status !== 'disconnected' ? session.network?.chainId ?? '' : ''
-  const sessionProfileId = session?.status === 'connected' ? session.profile.profileId : ''
-  const registrationState = useRegistrationAppState(`${walletRuntime.walletState.generation}:${walletRuntime.walletState.selectedProvider?.uuid ?? ''}:${sessionChain}:${sessionProfileId}:${walletRuntime.selectedAddress}`,
-    walletRuntime.selectedAddress)
-  const searchState = useSearchAppState(`${runtimeConfig.chainId}:${walletRuntime.selectedAddress}`,
+  const registrationState = useRegistrationAppState(
+    `${walletState.generation}:${walletState.selectedProvider?.uuid ?? ''}:${walletChainIdOf(walletState)}:${walletProfileOf(walletState)?.profileId ?? ''}:${selectedAddress}`,
+    selectedAddress,
+  )
+  const searchState = useSearchAppState(`${runtimeConfig.chainId}:${selectedAddress}`,
     () => ({ route: openingRoute(), indexed: Boolean(indexerClient) }))
   useLayoutEffect(() => {
     const name = searchState.mainView === 'search' && searchState.checked ? searchState.apiSearchResult?.canonical : null

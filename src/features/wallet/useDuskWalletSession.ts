@@ -37,7 +37,6 @@ export function useDuskWalletSession(
 
   const refreshWalletConnectionState = useCallback(async () => {
     try {
-      await wallet.ready()
       wallet.discoverProviders()
     } finally {
       await refreshWalletSessionState()
@@ -51,7 +50,6 @@ export function useDuskWalletSession(
     setWalletDiscoveryReady,
     setWalletError,
     setWalletState,
-    wallet,
   })
 
   useWalletErrorListeners({
@@ -78,7 +76,6 @@ export function useDuskWalletSession(
     setWalletBusy(true)
     setWalletError('')
     connectKit.open()
-    let openModal = true
     try {
       const result = await performWalletConnectionAction({
         connectOptions,
@@ -90,26 +87,19 @@ export function useDuskWalletSession(
         refreshWalletSessionState,
         wallet,
       })
-      openModal = result.openModal
+      if (!result.openModal) connectKit.close?.()
     } catch (error) {
-      openModal = true
       setWalletError(userFacingErrorMessage(error))
     } finally {
       busy.current = false
       setWalletBusy(false)
-      if (!openModal) connectKit.close?.()
     }
   }, [connectKit, connectOptions, expectedChainId, expectedNodeUrl, refreshWalletConnectionState, refreshWalletSessionState, wallet])
 
   const handleOpenWalletConnection = useCallback(async () => {
     if (busy.current) return
     const currentStatus = walletConnectionStatus(wallet.state, walletDiscoveryReady, expectedChainId, expectedNodeUrl)
-    if (
-      walletDiscoveryReady
-      && currentStatus !== 'connected'
-      && currentStatus !== 'missing'
-      && walletProviderChoices(wallet.state).length > 0
-    ) {
+    if (walletDiscoveryReady && walletProviderChoices(wallet.state).length > 0) {
       setWalletError('')
       connectKit.open()
       return
@@ -123,8 +113,8 @@ export function useDuskWalletSession(
   const handleSelectWalletProvider = useCallback(async (providerId: string) => {
     if (busy.current) return
     // Synchronous inside the click handler so Safari/iOS/Firefox preserve transient user activation.
-    const gesturePrepared = Boolean(wallet.prepareGesture?.({ providerId }))
-    await runWalletConnectionAction({ gesturePrepared, providerId })
+    wallet.prepareGesture?.({ providerId })
+    await runWalletConnectionAction({ providerId })
   }, [runWalletConnectionAction, wallet])
 
   const handleDisconnectWallet = useCallback(async () => {
@@ -133,16 +123,14 @@ export function useDuskWalletSession(
     busy.current = true
     setWalletBusy(true)
     setWalletError('')
-    let disconnected = false
     try {
       await wallet.disconnect()
-      disconnected = true
+      connectKit.close?.()
     } catch (error) {
       setWalletError(userFacingErrorMessage(error, 'Could not disconnect. Try again.'))
     } finally {
       busy.current = false
       setWalletBusy(false)
-      if (disconnected) connectKit.close?.()
     }
   }, [connectKit, wallet])
 

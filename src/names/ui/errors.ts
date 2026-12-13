@@ -47,16 +47,20 @@ export const POPUP_REQUEST_TIMEOUT_MESSAGE = 'Dusk Wallet timed out waiting for 
 export const POPUP_OPENER_UNREACHABLE_MESSAGE = 'Dusk Wallet could not reach this page. Nothing was sent. Try again.'
 export const POPUP_REQUEST_PENDING_MESSAGE = 'Another Dusk Wallet request is already open. Finish or close it, then try again.'
 
-const POPUP_USER_MESSAGES = new Set([
-  OUTCOME_UNKNOWN_MESSAGE,
-  POPUP_BLOCKED_CANCELLED_MESSAGE,
-  POPUP_BLOCKED_MESSAGE,
-  POPUP_CLOSED_EARLY_MESSAGE,
-  POPUP_HANDSHAKE_TIMEOUT_MESSAGE,
-  POPUP_REQUEST_TIMEOUT_MESSAGE,
-  POPUP_OPENER_UNREACHABLE_MESSAGE,
-  POPUP_REQUEST_PENDING_MESSAGE,
-])
+const POPUP_REASON_MESSAGES: Record<string, string> = {
+  outcome_unknown: OUTCOME_UNKNOWN_MESSAGE,
+  popup_blocked_cancelled: POPUP_BLOCKED_CANCELLED_MESSAGE,
+  popup_blocked: POPUP_BLOCKED_MESSAGE,
+  coop_or_popup_closed: POPUP_CLOSED_EARLY_MESSAGE,
+  popup_closed: POPUP_CLOSED_EARLY_MESSAGE,
+  wallet_closed: POPUP_CLOSED_EARLY_MESSAGE,
+  popup_reloaded: POPUP_CLOSED_EARLY_MESSAGE,
+  coop_or_handshake_timeout: POPUP_HANDSHAKE_TIMEOUT_MESSAGE,
+  request_timeout: POPUP_REQUEST_TIMEOUT_MESSAGE,
+  opener_unreachable: POPUP_OPENER_UNREACHABLE_MESSAGE,
+}
+
+const POPUP_USER_MESSAGES = new Set([...Object.values(POPUP_REASON_MESSAGES), POPUP_REQUEST_PENDING_MESSAGE])
 
 export function isPopupUserMessage(message: string | undefined): boolean {
   return POPUP_USER_MESSAGES.has(String(message ?? '').trim())
@@ -66,15 +70,8 @@ export function userFacingErrorMessage(error: unknown, fallback: string = defaul
   if (error instanceof Error && error.name === 'UnverifiedQuoteError') return QUOTE_AGAIN_MESSAGE
   if (error instanceof Error && error.name === 'UnverifiedContractError') return UNVERIFIED_CONTRACT_MESSAGE
   const reason = (error as { data?: { reason?: unknown } } | null)?.data?.reason
-  const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined
-  if (reason === 'outcome_unknown') return OUTCOME_UNKNOWN_MESSAGE
-  if (reason === 'popup_blocked_cancelled') return POPUP_BLOCKED_CANCELLED_MESSAGE
-  if (reason === 'popup_blocked') return POPUP_BLOCKED_MESSAGE
-  if (reason === 'coop_or_popup_closed' || reason === 'popup_closed' || reason === 'wallet_closed' || reason === 'popup_reloaded') return POPUP_CLOSED_EARLY_MESSAGE
-  if (reason === 'coop_or_handshake_timeout') return POPUP_HANDSHAKE_TIMEOUT_MESSAGE
-  if (reason === 'request_timeout') return POPUP_REQUEST_TIMEOUT_MESSAGE
-  if (reason === 'opener_unreachable') return POPUP_OPENER_UNREACHABLE_MESSAGE
-  if (code === -32002) return POPUP_REQUEST_PENDING_MESSAGE
+  if (typeof reason === 'string' && Object.hasOwn(POPUP_REASON_MESSAGES, reason)) return POPUP_REASON_MESSAGES[reason]
+  if (typeof error === 'object' && error !== null && 'code' in error && error.code === -32002) return POPUP_REQUEST_PENDING_MESSAGE
   return userFacingMessageFromText(error instanceof Error ? error.message : String(error), fallback, context)
 }
 

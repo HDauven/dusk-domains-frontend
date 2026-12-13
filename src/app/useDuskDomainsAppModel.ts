@@ -1,5 +1,5 @@
 import { useAutoRefresh } from './useAutoRefresh'
-import { type DuskDomainsRuntimeConfig } from '../names/internal'
+import type { DuskDomainsRuntimeConfig } from '../names/internal'
 import type { AppMainView } from './AppTypes'
 import type { NetworkBadge } from './TopBar'
 import { otherNetwork } from './otherNetwork'
